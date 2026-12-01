@@ -9,7 +9,7 @@ targeting the **ESP32-S3** (Xtensa).
 ## Quickstart
 
 ```sh
-. $HOME/export-esp.sh && cargo run --example blinky
+. ./esp-env.sh && cargo run --example blinky
 ```
 
 
@@ -32,7 +32,7 @@ targeting the **ESP32-S3** (Xtensa).
   The version is pinned because espup defaults to the newest non-prerelease build, which can trail the `rust-version` bevy requires, and 1.99.0.0 reorders `global_asm!` blocks so esp-hal's `.rwtext` literals fail to link.
   Then source the env in each shell (sets `LIBCLANG_PATH` etc.):
   ```shell
-  . $HOME/export-esp.sh
+  . ./esp-env.sh
   ```
 - [`probe-rs`](https://probe.rs) for flashing, monitoring and on-chip debug.
 

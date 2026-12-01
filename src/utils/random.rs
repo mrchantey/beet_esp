@@ -7,8 +7,9 @@
 //! esp-hal hardware RNG.
 //!
 //! That is the one piece an app needs to use beet's
-//! [`RandomSource`](beet::prelude::RandomSource) on-device: its
-//! `default()` seeds a ChaCha generator from `getrandom`, which routes here.
+//! [`FastRandom`](beet::prelude::FastRandom) and
+//! [`SecureRandom`](beet::prelude::SecureRandom) on-device: both seed from
+//! `getrandom`, which routes here.
 //!
 //! With the RF subsystem up (Wi-Fi/BLE enabled) the hardware RNG is a true
 //! TRNG; without it the output is only pseudo-random — see the [`esp_hal::rng`]

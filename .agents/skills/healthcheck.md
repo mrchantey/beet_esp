@@ -117,7 +117,7 @@ shows up under the heap instead.)
 
 ## Procedure: a per-example healthcheck
 
-1. **Source the toolchain** (every shell): `. $HOME/export-esp.sh`
+1. **Source the toolchain** (every shell): `. ./esp-env.sh` (from the repo root)
 2. **Build lean** — only the features the example needs, so you're measuring the
    real footprint, not a kitchen sink:
    ```shell

@@ -6,7 +6,7 @@
 
 #[cfg(feature = "led")]
 pub mod led;
-#[cfg(feature = "random")]
+#[cfg(feature = "device")]
 pub mod random;
 
 pub mod prelude {

@@ -54,14 +54,14 @@ fmt *args:
 	# espup install shipped, so the tree drifts from `../beet`'s formatting.
 	rustup toolchain list | grep -q '^{{ fmt-toolchain }}' \
 		|| rustup toolchain install {{ fmt-toolchain }} --profile minimal --component rustfmt
-	# `-p`, not `--all`: `--all` also formats path dependencies, ie `../beet` and
-	# `vendor/`. `macros` is not a workspace member, so `-p` cannot name it.
+	# `-p`, not `--all`: `--all` also formats path dependencies, ie `../beet`.
+	# `macros` is not a workspace member, so `-p` cannot name it.
 	cargo +{{ fmt-toolchain }} fmt -p beet_esp {{ args }}
 	cargo +{{ fmt-toolchain }} fmt --manifest-path macros/Cargo.toml {{ args }}
 
 # On-device unit tests (beet's own harness over semihosting).
 test:
-	. $HOME/export-esp.sh && cargo test -p beet_esp --lib
+	. ./esp-env.sh && cargo test -p beet_esp --lib
 
 # Every build target without a board: the on-device test binary, both firmwares,
 # each example under exactly its `required-features`, and the host-compiled
@@ -69,7 +69,7 @@ test:
 check-all:
 	#!/usr/bin/env bash
 	set -euo pipefail
-	. $HOME/export-esp.sh
+	. ./esp-env.sh
 	gate() {
 		echo "cargo $*"
 		log=$(cargo "$@" 2>&1) || { echo "$log"; exit 1; }

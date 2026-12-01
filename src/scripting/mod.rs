@@ -56,16 +56,18 @@ mod script_state {
 
 	impl ScriptState {
 		/// Run one tick of a domain script step on the caller: `gather` builds
-		/// the input from the world and the current state, the caller's
-		/// [`Script`] evaluates it under its [`ScriptConfig`] (default when
-		/// absent), and `apply` writes the output back, returning the state to
-		/// thread to the next tick.
+		/// the input from the world and the current state, `script` (built per
+		/// call from the step's source, since a scene holds source, never a
+		/// [`Script`]) evaluates it under the caller's [`ScriptConfig`] (default
+		/// when absent), and `apply` writes the output back, returning the state
+		/// to thread to the next tick.
 		///
-		/// A missing script or input (eg the hardware is not up yet) skips the
+		/// A missing input (eg the hardware is not up yet) skips the
 		/// tick, and a script error is logged rather than failing the leaf, so a
 		/// live [`Repeat`] loop survives one bad tick.
 		pub async fn step<Input, Output>(
 			cx: ActionContext,
+			script: Script<Input, Output>,
 			gather: impl 'static
 			+ Send
 			+ FnOnce(&mut World, HashMap<String, Value>) -> Option<Input>,
@@ -79,18 +81,16 @@ mod script_state {
 		{
 			let entity = cx.id();
 			let world = cx.world().clone();
-			// the script, its grant and the input are cloned out in one access:
-			// the eval is awaited, and the world moves on in the meantime.
-			let Some((script, config, input)) = world
+			// the grant and the input are cloned out in one access: the eval is
+			// awaited, and the world moves on in the meantime.
+			let Some((config, input)) = world
 				.with(move |world: &mut World| {
-					let script =
-						world.get::<Script<Input, Output>>(entity)?.clone();
 					let config = world
 						.get::<ScriptConfig>(entity)
 						.cloned()
 						.unwrap_or_default();
 					let state = world.get::<ScriptState>(entity)?.0.clone();
-					gather(world, state).map(|input| (script, config, input))
+					gather(world, state).map(|input| (config, input))
 				})
 				.await
 			else {
@@ -150,10 +150,9 @@ mod led_step {
 	use crate::utils::led::Ws2812Led;
 	use beet::prelude::*;
 
-	/// The snapshot handed to the LED [`Script`] each tick, bound to `input`.
-	/// `Reflect` only so `Script<LedInput, LedOutput>` has a type path to
-	/// register; the value itself is marshalled through serde, never reflected.
-	#[derive(Serialize, Reflect)]
+	/// The snapshot handed to the LED [`Script`] each tick, bound to `input`,
+	/// marshalled through serde.
+	#[derive(Serialize)]
 	pub struct LedInput {
 		/// Milliseconds since boot.
 		pub elapsed_ms: i64,
@@ -164,7 +163,7 @@ mod led_step {
 	}
 
 	/// The map the LED [`Script`] returns each tick.
-	#[derive(Deserialize, Reflect)]
+	#[derive(Deserialize)]
 	pub struct LedOutput {
 		/// New LED colour packed `0xRRGGBB`; the colour is left unchanged when
 		/// the script omits it.
@@ -176,7 +175,7 @@ mod led_step {
 	}
 
 	/// Behaviour-tree leaf: feed the elapsed time and the LED's current colour
-	/// to this entity's [`Script`], then apply the colour it returns. Loop it
+	/// to its `script`, then apply the colour it returns. Loop it
 	/// with [`Repeat`] for a live LED program. The script reads
 	/// `input.elapsed_ms`, `input.led` (packed `0xRRGGBB`) and `input.state`,
 	/// returning `({ led, state })`.
@@ -184,10 +183,16 @@ mod led_step {
 	#[derive(Default, Clone, Component, Reflect)]
 	#[reflect(Component)]
 	#[type_path = "scene"]
-	#[require(Script<LedInput, LedOutput>, ScriptState)]
-	pub async fn LedScriptStep(cx: ActionContext) -> Result<Outcome> {
+	#[require(ScriptState)]
+	pub async fn LedScriptStep(
+		/// The JavaScript program, an arrow function body over `input`.
+		#[field]
+		script: String,
+		cx: ActionContext,
+	) -> Result<Outcome> {
 		ScriptState::step(
 			cx,
+			Script::<LedInput, LedOutput>::new(script),
 			|world, state| {
 				world
 					.with_state::<(Res<Time>, Query<&LedColor, With<Ws2812Led>>), _>(

@@ -30,18 +30,14 @@ impl Plugin for AlvikScenePlugin {
 			// the robot, so the robot is the scene root and a loaded `<SetDrive>` leaf
 			// resolves its `DifferentialDrive` to the robot via root-ancestor (no
 			// marker needed).
-			.install_type::<Alvik>()
+			.install_types::<Alvik>()
 			.add_observer(reset_robot);
-		// The script step plus its data: the typed `Script` and the `ScriptState`
-		// it threads (registered once in `EspScenePlugin`), and the `<AlvikScript>`
-		// authoring template over them.
+		// The script step, carrying its own source, beside the `ScriptState` it
+		// threads (registered once in `EspScenePlugin`), and the `<AlvikScript>`
+		// authoring template over it.
 		#[cfg(feature = "quickjs")]
-        app.register_type::<super::scripting::AlvikScriptStep>()
-            .register_type::<Script<
-                super::scripting::AlvikInput,
-                super::scripting::AlvikOutput,
-            >>()
-            .install_type::<AlvikScript>();
+		app.register_type::<super::scripting::AlvikScriptStep>()
+			.install_types::<AlvikScript>();
 	}
 }
 
@@ -72,7 +68,7 @@ fn reset_robot(
 /// The `<Alvik>` root element: the robot's full hardware bundle (the [`AlvikRobot`]
 /// marker, every state + sensor component including the commanded
 /// [`DifferentialDrive`], and the wheel / servo / RGB-LED children), with a
-/// `<Slot/>` hosting its body: the scene server goes there, so the boot tree is
+/// `<slot/>` hosting its body: the scene server goes there, so the boot tree is
 /// `<Alvik><HttpServer {CallOnReady}><Router>…</Router></HttpServer></Alvik>`.
 ///
 /// Because the robot is the *root* of that tree, a loaded behaviour's
@@ -139,7 +135,7 @@ pub fn Alvik() -> impl Bundle {
 				(AlvikLed { side: Side::Right }, LedColor::default()),
 			],
 		)}>
-			<Slot/>
+			<slot/>
 		</span>
 	}
 }
@@ -157,14 +153,12 @@ pub fn Alvik() -> impl Bundle {
 /// `<AlvikScript script="...">` — a behaviour-tree leaf running a
 /// script robot controller each tick (`input.depth_mm`/`input.line_*`/`input.state`
 /// -> `{ linear, angular, led_left, led_right, state }`). The authoring template
-/// over `(AlvikScriptStep, Script<AlvikInput, AlvikOutput>)`.
+/// over [`AlvikScriptStep`](super::scripting::AlvikScriptStep), which carries the
+/// source.
 ///
 /// The script is JavaScript, run by the embedded QuickJS engine.
 #[cfg(feature = "quickjs")]
 #[template]
 pub fn AlvikScript(script: String) -> impl Bundle {
-	(
-        super::scripting::AlvikScriptStep,
-        Script::<super::scripting::AlvikInput, super::scripting::AlvikOutput>::new(script),
-    )
+	super::scripting::AlvikScriptStep { script }
 }

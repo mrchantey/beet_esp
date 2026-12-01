@@ -1,6 +1,6 @@
 //! The Alvik's scene-carried control step. The route's behaviour is a program
 //! POSTed over the wire: each tick [`AlvikScriptStep`] gathers a sensor
-//! snapshot into [`AlvikInput`], runs the entity's [`Script`] via the shared
+//! snapshot into [`AlvikInput`], runs its script source via the shared
 //! [`Value`]-marshalled backend, and applies the [`AlvikOutput`] it returns to
 //! the drive + LEDs. The script and its persistent [`ScriptState`] are generic;
 //! only the input gathered and the output applied are Alvik-specific (vs the
@@ -14,9 +14,7 @@ use beet::prelude::*;
 /// The sensor snapshot handed to the Alvik [`Script`] each tick, bound to
 /// `input`. Plain serde: it is marshalled to the engine through [`Value`], so a
 /// script reads `input.depth_mm`, `input.yaw_deg`, `input.state.*` and so on.
-/// `Reflect` only so `Script<AlvikInput, AlvikOutput>` has a type path to
-/// register; the value itself is never reflected.
-#[derive(Serialize, Reflect)]
+#[derive(Serialize)]
 pub struct AlvikInput {
 	/// Milliseconds since boot.
 	pub elapsed_ms: i64,
@@ -38,7 +36,7 @@ pub struct AlvikInput {
 
 /// The command map the Alvik [`Script`] returns each tick. Every field is
 /// optional, defaulting to "no change", so a script need only set what it drives.
-#[derive(Deserialize, Reflect)]
+#[derive(Deserialize)]
 pub struct AlvikOutput {
 	/// Forward velocity, mm/s.
 	#[serde(default)]
@@ -66,10 +64,16 @@ pub struct AlvikOutput {
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 #[type_path = "alvik"]
-#[require(Script<AlvikInput, AlvikOutput>, ScriptState)]
-pub async fn AlvikScriptStep(cx: ActionContext) -> Result<Outcome> {
+#[require(ScriptState)]
+pub async fn AlvikScriptStep(
+	/// The JavaScript controller, an arrow function body over `input`.
+	#[field]
+	script: String,
+	cx: ActionContext,
+) -> Result<Outcome> {
 	ScriptState::step(
 		cx,
+		Script::<AlvikInput, AlvikOutput>::new(script),
 		|world, state| {
 			world.with_state::<(
 				Res<Time>,

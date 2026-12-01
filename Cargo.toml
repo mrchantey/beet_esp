@@ -64,6 +64,10 @@ device = [
   "dep:embassy-futures",
   "dep:static_cell",
   "dep:critical-section",
+  # getrandom's entropy symbol (`src/utils/random.rs`, the esp-hal hardware
+  # RNG): beet's `json` turns on `rand`, so every router or Wi-Fi firmware links
+  # getrandom, whose `custom` backend needs it defined.
+  "dep:getrandom",
   # The scene-server firmware always serves over Wi-Fi, so the hardware build
   # pulls the radio stack in. The `wifi` feature itself stays separate so the
   # `net` module gates on it, but any `device` build implies it.
@@ -94,11 +98,9 @@ ble = ["device", "dep:esp-radio", "esp-radio/ble", "dep:trouble-host", "dep:bt-h
 # SNTP wall clock (the `clock` module): a UDP NTP client that installs beet's
 # `time_ext::now` source once synced. Builds on `wifi` (shares the network stack).
 clock = ["wifi"]
-# beet's `RandomSource` on this bare no_std target. Turns on `beet/rand` and
-# provides a getrandom `custom` backend (`src/random.rs`) wired to the esp-hal
-# hardware RNG; pair with the `getrandom_backend="custom"` cfg in
-# `.cargo/config.toml`.
-random = ["device", "dep:getrandom", "beet/rand"]
+# beet's `FastRandom` and `SecureRandom` on this bare no_std target: turns on `beet/rand`, its
+# entropy the getrandom `custom` backend every `device` build provides.
+random = ["device", "beet/rand"]
 # beet_action + the beet_async bridge (entities-as-async-functions). Pulls in
 # `beet_core/bevy_async`: the AsyncWorld/AsyncEntity layer and the
 # `BeetAsyncSyncPoint` driver the behavior_tree example drives. No extra esp
@@ -290,7 +292,7 @@ required-features = ["device", "quickjs"]
 # rquickjs ships no prebuilt FFI bindings for xtensa, so we generate them at
 # build time with `bindgen` (libclang from espup's esp-clang, pointed at the
 # xtensa sysroot via `BINDGEN_EXTRA_CLANG_ARGS_*` in `.cargo/config.toml`).
-rquickjs = { version = "0.12", default-features = false, features = [
+rquickjs = { version = "0.14", default-features = false, features = [
   "rust-alloc",
   "bindgen",
 ], optional = true }
@@ -298,7 +300,7 @@ rquickjs = { version = "0.12", default-features = false, features = [
 beet = { path = "/home/pete/me/beet", default-features = false, features = [
   "embedded",
   "bevy_color",
-  "template_serde",
+  "scene",
   "json",
   # The no_std BSX parser so the device can receive + parse `.bsx` scene files
   # pushed over `/load` (TemplateLoader dispatches `.bsx` bytes to it).
@@ -393,8 +395,8 @@ p256 = { version = "0.13", default-features = false, features = ["ecdsa"], optio
 # same sha2 embedded-tls hashes with, so the types unify).
 sha2 = { version = "0.10", default-features = false, optional = true }
 
-# getrandom's `custom` backend (selected in .cargo/config.toml) — only pulled in
-# by the `random` feature, which provides the entropy symbol in `src/random.rs`.
+# getrandom's `custom` backend (selected in .cargo/config.toml), its entropy
+# symbol `src/utils/random.rs`, pulled in by every `device` build.
 getrandom = { version = "0.3", optional = true }
 
 critical-section = { version = "1.2.0", optional = true }
@@ -483,15 +485,3 @@ codegen-units = 1     # LLVM can perform better optimizations using a single thr
 debug         = 2     # prefer slower builds but better debugging experience
 lto           = 'fat'
 opt-level     = 's'
-
-# bevy 0.20's `bevy_utils/serialize` (reached through `beet/template_serde` ->
-# `bevy/serialize`) leaves default features on its `serde` (only the `MemorySize`
-# derive uses it), enabling `serde/std`, which cannot build for a bare-metal
-# target. The vendored copy is the published 0.20.0 crate with
-# `default-features = false` on that one dependency. The upstream fix
-# (bevyengine/bevy#26108) is merged to `main` for the 0.20.1 milestone; delete
-# the vendored copy and this patch once 0.20.1 is published. A git patch on
-# `main` cannot stand in meanwhile: its crates are `0.20.0-dev`, which does not
-# satisfy `^0.20.0`, so cargo ignores it and silently resolves the broken 0.20.0.
-[patch.crates-io]
-bevy_utils = { path = "vendor/bevy_utils" }

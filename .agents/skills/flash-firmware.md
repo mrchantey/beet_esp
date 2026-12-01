@@ -58,7 +58,7 @@ SF=.agents/tmp/stm32flash/stm32flash
 FW=.agents/tmp/alvik-fw/firmware_1_1_1.bin
 ELF=target/xtensa-esp32s3-none-elf/release/flash-firmware   # or $CARGO_TARGET_DIR/...
 
-. $HOME/export-esp.sh
+. ./esp-env.sh
 
 # 1. build, then flash + run the bridge FREE of any debugger (espflash resets the
 #    chip to run the app and exits; probe-rs would corrupt the CDC, see Gotchas)

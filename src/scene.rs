@@ -51,7 +51,7 @@ impl Plugin for EspScenePlugin {
 		app.add_plugins(SceneServerPlugin)
 			// upstream's `<Route path=".." {handler}/>` template — registered here
 			// because `RouterPlugin` only registers it on a `std` target.
-			.install_type::<Route>()
+			.install_types::<Route>()
 			.register_type::<RouteAction>()
 			// The behaviour-tree delay leaf. Registered already by `ActionPlugin`,
 			// but augment its registration with `ReflectDefault` so a partial
@@ -62,15 +62,11 @@ impl Plugin for EspScenePlugin {
 		// The persistent state every stateful script step threads.
 		#[cfg(feature = "scripting")]
 		app.register_type::<crate::scripting::ScriptState>();
-		// The LED script step plus its typed `Script` data, and the `<LedScript>`
-		// authoring template over them.
+		// The LED script step, carrying its own source, and the `<LedScript>`
+		// authoring template over it.
 		#[cfg(all(feature = "led", feature = "quickjs"))]
-        app.register_type::<crate::scripting::LedScriptStep>()
-            .register_type::<Script<
-                crate::scripting::LedInput,
-                crate::scripting::LedOutput,
-            >>()
-            .install_type::<LedScript>();
+		app.register_type::<crate::scripting::LedScriptStep>()
+			.install_types::<LedScript>();
 		#[cfg(feature = "led")]
 		app.add_observer(reset_leds);
 		#[cfg(feature = "alvik")]
@@ -151,19 +147,14 @@ fn route_action_on_add(mut world: DeferredWorld, cx: HookContext) {
 
 /// `<LedScript script="...">` — a behaviour-tree leaf running a
 /// script LED program each tick (`input.elapsed_ms`/`input.led`/`input.state` ->
-/// `({ led, state })`). The non-generic authoring template over `(LedScriptStep,
-/// Script<LedInput, LedOutput>)`, so the on-board WS2812 is programmable from a
-/// pushed `.bsx`.
+/// `({ led, state })`). The authoring template over
+/// [`LedScriptStep`](crate::scripting::LedScriptStep), which carries the source,
+/// so the on-board WS2812 is programmable from a pushed `.bsx`.
 ///
 /// The script is JavaScript, run by the embedded QuickJS engine. Mirrors
 /// upstream's `ScriptRoute` template (see `beet::router`).
 #[cfg(all(feature = "led", feature = "quickjs"))]
 #[template]
 pub fn LedScript(script: String) -> impl Bundle {
-	(
-		crate::scripting::LedScriptStep,
-		Script::<crate::scripting::LedInput, crate::scripting::LedOutput>::new(
-			script,
-		),
-	)
+	crate::scripting::LedScriptStep { script }
 }

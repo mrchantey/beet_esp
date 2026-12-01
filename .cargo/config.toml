@@ -28,12 +28,10 @@ CC_xtensa_esp32s3_none_elf = "xtensa-esp32s3-elf-gcc"
 # `-fno-stack-protector`: avoid newlib's `__stack_chk_fail`, which clashes with
 # the one Rust already provides.
 CFLAGS_xtensa_esp32s3_none_elf = "-mlongcalls -D__STDC_NO_ATOMICS__ -fno-stack-protector -Wno-error=incompatible-pointer-types -Wno-error=int-conversion"
-# rquickjs-sys generates its FFI bindings with bindgen (the `bindgen` feature),
-# which drives libclang (LIBCLANG_PATH, set by export-esp.sh). Point that clang
-# at the xtensa target + the espup GCC sysroot so it finds newlib's headers. The
-# version-pinned path mirrors export-esp.sh; bump both together on a toolchain
-# upgrade. Only consumed when a crate runs bindgen for this target.
-BINDGEN_EXTRA_CLANG_ARGS_xtensa_esp32s3_none_elf = "--target=xtensa-esp-elf --sysroot=/home/pete/.rustup/toolchains/esp/xtensa-esp-elf/esp-16.2.0_20260914/xtensa-esp-elf/xtensa-esp-elf"
+# rquickjs-sys generates its FFI bindings with bindgen, which drives libclang
+# (LIBCLANG_PATH) and reads newlib's headers from the espup GCC sysroot: both are
+# exported by `esp-env.sh`, which every build sources, the sysroot from the
+# active GCC rather than a version pinned here.
 
 [build]
 rustflags = [
@@ -44,10 +42,10 @@ rustflags = [
   # that one check rather than allowing every linker message.
   "-C", "link-arg=-Wl,--no-warn-rwx-segments",
   # getrandom 0.3 has no built-in backend for bare no_std targets, so select its
-  # `custom` backend. The `random` feature's `src/random.rs` provides the
+  # `custom` backend. Every `device` build's `src/utils/random.rs` provides the
   # `__getrandom_v03_custom` entropy symbol (backed by the esp-hal hardware RNG)
-  # at link time; without that feature nothing pulls in getrandom, so the cfg is
-  # inert.
+  # at link time; a host build of the scene types links no getrandom, so the cfg
+  # is inert there.
   "--cfg", "getrandom_backend=\"custom\"",
 ]
 
