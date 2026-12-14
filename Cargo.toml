@@ -303,7 +303,7 @@ beet = { path = "/home/pete/me/beet", default-features = false, features = [
   "scene",
   "json",
   # The no_std BSX parser so the device can receive + parse `.bsx` scene files
-  # pushed over `/load` (TemplateLoader dispatches `.bsx` bytes to it).
+  # pushed over `/scene` (`.bsx` documents go to it).
   "bsx",
   # no_std core of beet_net: the transport-agnostic Request/Response wire types
   # and the `set_http_client` transport hook the wifi client installs.

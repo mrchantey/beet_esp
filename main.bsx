@@ -5,8 +5,7 @@ discovers this file by walking up from the cwd and runs one verb per invocation.
 Two kinds of verb:
 
   - scene push (load/run/dump/clear/reset): drive the *remote* scene server over
-    HTTP. `BEET_REMOTE_URL` in this directory's `.env` points them at the device,
-    so a `--url` is optional. Wired from the `beet` binary's scene-management
+    HTTP. `--url=http://<device>:8337` points them at the device. Wired from the `beet` binary's scene-management
     capabilities (this repo's `just install-cli`).
 
         beet load templates/alvik/dance-routine.bsx   # push a scene to the device
@@ -41,17 +40,17 @@ forwards the rest to the device route it fires.
 	<SceneClear/>
 	<SceneReset/>
 	<Route path="build" {ExchangeSequence}>
-		<Template src="templates/infra/build.bsx"/>
+		<Instance document="templates/infra/build.bsx"/>
 	</Route>
 	<Route path="flash" {ExchangeSequence}>
-		<Template src="templates/infra/flash.bsx"/>
-		<Template src="templates/infra/monitor.bsx"/>
+		<Instance document="templates/infra/flash.bsx"/>
+		<Instance document="templates/infra/monitor.bsx"/>
 	</Route>
 	<Route path="monitor" {ExchangeSequence}>
-		<Template src="templates/infra/monitor.bsx"/>
+		<Instance document="templates/infra/monitor.bsx"/>
 	</Route>
 	<Route path="socket-server" {ExchangeSequence}>
-		<Template src="templates/infra/socket-server.bsx"/>
+		<Instance document="templates/infra/socket-server.bsx"/>
 	</Route>
 </Router>
 </CliServer>

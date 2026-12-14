@@ -2,7 +2,7 @@
 //! route/action/scene types a loaded scene can carry, the [`Alvik`] root element
 //! that assembles the robot bundle, the Alvik [`ResetScene`] handler, and the
 //! [`AlvikScript`] authoring widget. The hardware-agnostic scene server and its
-//! meta-routes ([`LoadScene`], [`ClearScene`], …) live upstream in
+//! meta-routes ([`SceneServer`], [`SceneStore`]) live upstream in
 //! [`beet::router`].
 
 use crate::prelude::*;

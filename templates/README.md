@@ -1,13 +1,13 @@
 # templates
 
 Hand-authored beet `.bsx` documents, split by what they drive. Scene templates
-(`esp32/`, `alvik/`) are pushed to the device over the wire and installed on
-`/load` (beet's `TemplateLoader` dispatches `.bsx` bytes to its BSX engine), no
+(`esp32/`, `alvik/`) are pushed to the device over the wire and installed by a
+`PUT` to `/scene` (`.bsx` bytes go to beet's BSX engine), no
 build step: edit a file and push it. Infra workflows (`infra/`) are the firmware
 dev loop expressed as `<Command>` shell-outs, reused by `../main.bsx`.
 
 ```sh
-beet load templates/alvik/dance-routine.bsx   # push a scene (BEET_REMOTE_URL targets the device)
+beet load templates/alvik/dance-routine.bsx   # push a scene (--url=http://<device>:8337 targets the device)
 beet run dance-routine                         # call the route the scene installed
 beet dump                                      # print the device's current scene
 beet clear                                     # despawn it + reset the hardware
@@ -67,5 +67,5 @@ behaviour-tree leaf that shells out, streaming output live and failing on a
 non-zero exit): `exe` is required, `args` / `cwd` / `env` optional. `cwd` is an
 absolute path so the workflow resolves the same wherever it is invoked from (run
 from this repo via `../main.bsx`, or referenced from the talk demo via
-`<Template src>`). `../main.bsx` wires each as a `<Route path=".." {ExchangeSequence}>`,
+`<Instance document>`). `../main.bsx` wires each as a `<Route path=".." {ExchangeSequence}>`,
 and runs `flash` followed by `monitor`.

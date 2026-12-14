@@ -1,5 +1,5 @@
 //! ESP-specific scene wiring. The hardware-agnostic scene server — the bootstrap
-//! HTTP meta-routes ([`LoadScene`], [`ClearScene`], …), [`SpawnAction`], the
+//! HTTP meta-routes ([`SceneServer`], [`SceneStore`]), [`SpawnAction`], the
 //! [`BeetSceneRoot`] marker and the [`ResetScene`] event — lives upstream in
 //! [`beet::router`]'s `scene_management`. Here we add only the firmware's own
 //! scene types: the [`RouteAction`] path binder, the [`ResetScene`] handlers for
@@ -29,7 +29,7 @@ pub mod prelude {
 }
 
 /// Registers the firmware's scene capabilities on top of the upstream
-/// [`SceneServerPlugin`]: the upstream [`Route`] template (which [`RouterPlugin`]
+/// [`SceneManagementPlugin`]: the upstream [`Route`] template (which [`RouterPlugin`]
 /// only registers under `std`), the [`RouteAction`] path binder, the
 /// [`ScriptState`] a stateful script threads, and the [`ResetScene`] handler for
 /// the on-board LED (and, under `alvik`, the robot). The `Sequence`/`Repeat` and
@@ -48,7 +48,7 @@ impl Plugin for EspScenePlugin {
 			app.set_error_handler(reset_on_unhandled_error);
 		}
 		app.add_systems(Update, trigger_reset_on_error);
-		app.add_plugins(SceneServerPlugin)
+		app.add_plugins(SceneManagementPlugin)
 			// upstream's `<Route path=".." {handler}/>` template — registered here
 			// because `RouterPlugin` only registers it on a `std` target.
 			.install_types::<Route>()

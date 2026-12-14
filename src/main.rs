@@ -1,10 +1,10 @@
 //! Scene-driven firmware: the device's API is *sent to it* as a beet scene, not
 //! baked in. This is the default binary for the crate — `cargo run` flashes it.
 //!
-//! The firmware ships a tiny bootstrap server with only meta-routes — `load`,
-//! `clear`, `reset`, `dump` — and loads its real routes over the wire. A scene
-//! (a reflection-serialized slice of the ECS) is POSTed to `/load`; from that
-//! moment the scene's routes *are* the API. The behaviours it wires
+//! The firmware ships a tiny bootstrap server with only two meta-routes, the
+//! `/scene` store ([`SceneStore`]) and `/reset`, and loads its real routes over
+//! the wire. A scene (a reflection-serialized slice of the ECS) is `PUT` to
+//! `/scene`; from that moment the scene's routes *are* the API. The behaviours it wires
 //! ([`SpawnAction`], the behaviour-tree leaves, [`Script`]s) live upstream in
 //! [`beet::router`] and in [`beet_esp::scene`]; the scene supplies only which
 //! behaviour sits at which path.
@@ -16,22 +16,22 @@
 //! drive/led/dance/line-follower/roomba/script scenes.
 //!
 //! ```sh
-//! curl http://192.168.86.222:8337/                 # this help + current routes
-//! curl http://192.168.86.222:8337/dump             # current scene as JSON
-//! curl --data-binary @templates/esp32/led-script.bsx \
+//! curl http://192.168.86.222:8337/                          # this help + current routes
+//! curl http://192.168.86.222:8337/scene/led-script.bsx      # current scene, as pushed
+//! curl -X PUT --data-binary @templates/esp32/led-script.bsx \
 //!      -H 'content-type: application/x-bsx' \
-//!      http://192.168.86.222:8337/load             # load a scene
-//! curl http://192.168.86.222:8337/clear            # despawn scene + reset
-//! curl http://192.168.86.222:8337/reset            # stop hardware
+//!      http://192.168.86.222:8337/scene/led-script.bsx      # load a scene
+//! curl -X DELETE http://192.168.86.222:8337/scene/led-script.bsx  # despawn scene + reset
+//! curl http://192.168.86.222:8337/reset                     # stop hardware
 //! ```
 //!
-//! `/load` accepts a `.bsx` scene (parsed by beet's BSX engine, see
+//! `PUT /scene/<name>` accepts a `.bsx` scene (parsed by beet's BSX engine, see
 //! [`beet_esp::scene`]'s authoring widgets) or a reflection-serialized JSON scene;
-//! the [`TemplateLoader`] dispatches on the `content-type`.
+//! the document's extension picks the format.
 //!
 //! Or drive it from the host with the `beet` CLI:
-//! `beet load templates/esp32/led-script.bsx` (with `BEET_REMOTE_URL` set to the
-//! device). The canonical example scenes are the hand-authored `.bsx` files in
+//! `beet load templates/esp32/led-script.bsx --url=http://192.168.86.222:8337`.
+//! The canonical example scenes are the hand-authored `.bsx` files in
 //! `templates/`, pushed to the device as needed.
 //!
 //! Run with (bare ESP32, the default): `cargo run --release`
@@ -94,7 +94,7 @@ fn setup_builtin_led(mut commands: Commands) {
 }
 
 // The bootstrap server: only the meta-routes, mounted on a `Router` that is the
-// server's dispatch child. The real routes arrive via `/load`, which parents a
+// server's dispatch child. The real routes arrive via `PUT /scene`, which parents a
 // pushed scene's roots under that router so it serves them. The router's default
 // not-found middleware serves a route listing at `/`.
 //

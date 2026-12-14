@@ -12,8 +12,8 @@
 #   beet clear                                    # despawn the scene + reset the hardware
 #
 # The firmware lifecycle verbs (build/flash/monitor) are reusable `<Command>`
-# workflows in `templates/infra/`; the scene verbs push over HTTP to the device at
-# `BEET_REMOTE_URL` (this directory's `.env`). Requires a `beet` built with the
+# workflows in `templates/infra/`; the scene verbs push over HTTP to the device
+# named by `--url`. Requires a `beet` built with the
 # scene-management + Command/ExchangeSequence capabilities (`just install-cli`).
 
 beet_dir := "/home/pete/me/beet"

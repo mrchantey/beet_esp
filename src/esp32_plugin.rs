@@ -85,13 +85,7 @@ impl Plugin for Esp32Plugin {
 			// verifies against this build and fails loudly with the missing list.
 			.add_plugins(CrateCheckPlugin)
 			.set_runner(esp_runner);
-		app.world_mut().spawn(crate_registration!({
-			features: [
-				"action", "alvik", "ble", "clock", "coex", "device", "led",
-				"mdns", "quickjs", "random", "router", "scripting",
-				"secure", "sockets", "wifi",
-			]
-		}));
+		app.world_mut().spawn(crate_registration!());
 		// beet's async bridge (the `action` feature) needs a task spawner; on
 		// no_std there's no default. Install the bevy-task-pool-backed one —
 		// `insert_resource` overrides AsyncPlugin's panicking default regardless
