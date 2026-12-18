@@ -37,7 +37,8 @@ use static_cell::StaticCell;
 crate::esp_app_desc!();
 
 /// Internal SRAM reserve donated as a DMA-capable heap region. 64 KiB matches
-/// the `#[beet_esp::main]` default; tests do not run the radio, so it is ample.
+/// the `#[beet_esp::main]` default, ample for the radio the `box_client` tests
+/// run.
 static mut RESERVE: Reserve<{ 64 * 1024 }> = Reserve::uninit();
 
 /// Test-binary entry: bring up the chip, then run the beet test app.
@@ -52,6 +53,9 @@ fn main() -> ! {
 	// runner; override it with the test runner (last `set_runner` wins).
 	app.add_plugins((Esp32Plugin, TestPlugin))
 		.set_runner(esp_test_runner);
+	// a second board on the proxy box's network (see `net::box_client`)
+	#[cfg(feature = "box_client")]
+	app.add_plugins(crate::net::box_client::BoxClientPlugin);
 	app.world_mut()
 		.spawn((TestRunnerConfig::default(), tests_bundle(embedded_tests())));
 	app.run();

@@ -29,7 +29,7 @@ fn main() {
 		.add_plugins((
 			Esp32Plugin,
 			HealthPlugin,
-			WifiPlugin::from_env(),
+			WifiPlugin::default(),
 			RouterPlugin,
 		))
 		.init_resource::<Visits>()

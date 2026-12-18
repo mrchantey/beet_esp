@@ -37,7 +37,7 @@ fn main() {
 		Esp32Plugin,
 		HealthPlugin,
 		LedPlugin,
-		WifiPlugin::from_env(),
+		WifiPlugin::default(),
 	));
 	app.init_resource::<AppTypeRegistry>();
 	app.register_type::<HelloWorld>();

@@ -35,3 +35,41 @@ unsafe extern "Rust" fn __getrandom_v03_custom(
 	Rng::new().read(buffer);
 	Ok(())
 }
+
+#[cfg(feature = "tls")]
+/// The esp-hal hardware RNG as a rand_core 0.6 `CryptoRngCore`.
+///
+/// `esp_hal::rng::Rng` reads the chip's hardware RNG; with the radio running
+/// (always here: `tls` implies `wifi`) it is a true RNG per the ESP32-S3
+/// reference manual, justifying the `CryptoRng` marker. What a TLS client's
+/// `CryptoProvider` draws from.
+#[derive(Default, Clone, Copy)]
+pub struct EspRng;
+
+#[cfg(feature = "tls")]
+impl rand_core::RngCore for EspRng {
+	fn next_u32(&mut self) -> u32 { esp_hal::rng::Rng::new().random() }
+
+	fn next_u64(&mut self) -> u64 {
+		let rng = esp_hal::rng::Rng::new();
+		((rng.random() as u64) << 32) | rng.random() as u64
+	}
+
+	fn fill_bytes(&mut self, dest: &mut [u8]) {
+		let rng = esp_hal::rng::Rng::new();
+		for chunk in dest.chunks_mut(4) {
+			let word = rng.random().to_le_bytes();
+			chunk.copy_from_slice(&word[..chunk.len()]);
+		}
+	}
+
+	fn try_fill_bytes(
+		&mut self,
+		dest: &mut [u8],
+	) -> Result<(), rand_core::Error> {
+		self.fill_bytes(dest);
+		Ok(())
+	}
+}
+#[cfg(feature = "tls")]
+impl rand_core::CryptoRng for EspRng {}

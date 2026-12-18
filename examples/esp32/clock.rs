@@ -23,7 +23,7 @@ fn main() {
 		.add_plugins((
 			Esp32Plugin,
 			HealthPlugin,
-			WifiPlugin::from_env(),
+			WifiPlugin::default(),
 			ClockPlugin::default(),
 		))
 		.add_systems(Update, report_time)

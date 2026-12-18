@@ -13,10 +13,16 @@
 //! so callers can tell "still loading" from a real time. The task re-syncs
 //! hourly to bound drift.
 //!
-//! Requires [`WifiPlugin`](crate::wifi::WifiPlugin) (it shares the network
+//! [`ClockPlugin::with_access_point_server`] also answers SNTP on the board's
+//! access point ([`AccessPointStack`]), so a client there with no other route
+//! keeps time from the board's, only once the board itself has synced.
+//!
+//! Requires [`WifiPlugin`](crate::net::WifiPlugin) (it shares the network
 //! [`Stack`]); add `ClockPlugin` after it.
 
 use crate::esp32_utils::async_bridge::spawn_driver;
+#[cfg(feature = "access_point")]
+use crate::net::AccessPointStack;
 use beet::prelude::*;
 use core::cell::Cell;
 use core::sync::atomic::AtomicBool;
@@ -56,6 +62,19 @@ static BOOT_UNIX_MILLIS: Mutex<Cell<i64>> = Mutex::new(Cell::new(0));
 /// Set once the first sync has populated [`BOOT_UNIX_MILLIS`] and the `now`
 /// source has been installed.
 static SYNCED: AtomicBool = AtomicBool::new(false);
+/// The last sync, what the board's own SNTP answers name as its reference.
+static LAST_SYNC: Mutex<Cell<Option<Upstream>>> = Mutex::new(Cell::new(None));
+
+/// What the board's clock last synced from, served as its SNTP reference.
+#[derive(Clone, Copy)]
+struct Upstream {
+	/// Unix time, in milliseconds, of the sync.
+	unix_millis: u64,
+	/// The upstream server's stratum.
+	stratum: u8,
+	/// The upstream server's IPv4 address, an SNTP reference id.
+	addr: [u8; 4],
+}
 
 /// Update the boot anchor (the Unix-millis value at monotonic time zero).
 fn store_anchor(boot_unix_millis: i64) {
@@ -74,42 +93,64 @@ fn sntp_now() -> Duration {
 
 /// Plugin that keeps wall-clock time synced over SNTP and serves it through
 /// beet's [`time_ext`] clock hook. Add after
-/// [`WifiPlugin`](crate::wifi::WifiPlugin).
+/// [`WifiPlugin`](crate::net::WifiPlugin).
+#[derive(Clone, Resource)]
 pub struct ClockPlugin {
 	server: &'static str,
+	/// whether to answer SNTP on the board's access point
+	#[cfg(feature = "access_point")]
+	serve_access_point: bool,
 }
 
 impl ClockPlugin {
 	/// Sync against the given NTP server (host name or IP literal).
-	pub fn new(server: &'static str) -> Self { Self { server } }
+	pub fn new(server: &'static str) -> Self {
+		Self {
+			server,
+			#[cfg(feature = "access_point")]
+			serve_access_point: false,
+		}
+	}
+
+	/// Also answer SNTP on the board's [`AccessPointStack`], once synced.
+	#[cfg(feature = "access_point")]
+	pub fn with_access_point_server(mut self) -> Self {
+		self.serve_access_point = true;
+		self
+	}
 }
 
 impl Default for ClockPlugin {
-	fn default() -> Self {
-		Self {
-			server: DEFAULT_NTP_SERVER,
-		}
-	}
+	fn default() -> Self { Self::new(DEFAULT_NTP_SERVER) }
 }
 
 impl Plugin for ClockPlugin {
 	fn build(&self, app: &mut App) {
-		app.insert_resource(NtpServer(self.server));
+		app.insert_resource(self.clone());
 		app.add_systems(PostStartup, spawn_clock);
 	}
 }
 
-/// The configured NTP server, stashed for [`spawn_clock`].
-#[derive(Resource, Clone, Copy)]
-struct NtpServer(&'static str);
-
-/// Spawn the SNTP loop. Exclusive so it can read the non-send [`Stack`] and
-/// [`Spawner`]; runs in `PostStartup`, after Wi-Fi's `start_wifi`.
+/// Spawn the SNTP loop, and the access point's server where asked. Exclusive
+/// so it can read the non-send [`Stack`] and [`Spawner`]; runs in
+/// `PostStartup`, after Wi-Fi's `start_wifi`.
 fn spawn_clock(world: &mut World) {
 	let stack = *world.non_send::<Stack<'static>>();
 	let spawner = *world.non_send::<Spawner>();
-	let server = world.resource::<NtpServer>().0;
-	spawn_driver(spawner, clock_loop(stack, server));
+	let plugin = world.resource::<ClockPlugin>().clone();
+	spawn_driver(spawner, clock_loop(stack, plugin.server));
+	#[cfg(feature = "access_point")]
+	if plugin.serve_access_point {
+		match world.get_non_send::<AccessPointStack>() {
+			Some(access_point) => {
+				spawn_driver(spawner, serve_sntp(access_point.stack()));
+			}
+			None => world.handle_command_error::<ClockPlugin>(bevyhow!(
+				"`ClockPlugin::with_access_point_server` needs \
+				 `WifiPlugin::with_access_point`"
+			)),
+		}
+	}
 }
 
 /// Wait for the network, then sync forever: install the `now` source on the
@@ -118,7 +159,11 @@ async fn clock_loop(stack: Stack<'static>, server: &'static str) {
 	stack.wait_config_up().await;
 	loop {
 		match sync_once(stack, server).await {
-			Ok(unix_millis) => {
+			Ok(upstream) => {
+				let unix_millis = upstream.unix_millis;
+				critical_section::with(|cs| {
+					LAST_SYNC.borrow(cs).set(Some(upstream))
+				});
 				let uptime = Instant::now().as_millis() as i64;
 				store_anchor(unix_millis as i64 - uptime);
 				// First sync: hand the source to beet so `time_ext::now` works.
@@ -144,11 +189,11 @@ async fn clock_loop(stack: Stack<'static>, server: &'static str) {
 }
 
 /// One SNTP exchange: resolve the server, send a request, parse the transmit
-/// timestamp, and return Unix time in milliseconds.
+/// timestamp, and return the upstream's time and identity.
 async fn sync_once(
 	stack: Stack<'static>,
 	server: &str,
-) -> Result<u64, &'static str> {
+) -> Result<Upstream, &'static str> {
 	// `dns_query` short-circuits IP literals, so this covers both forms.
 	let addrs = stack
 		.dns_query(server, DnsQueryType::A)
@@ -183,13 +228,17 @@ async fn sync_once(
 	let mut response = [0u8; 48];
 	let received =
 		with_timeout(SNTP_TIMEOUT, socket.recv_from(&mut response)).await;
-	let (n, _) = match received {
+	let (len, _) = match received {
 		Ok(Ok(pair)) => pair,
 		Ok(Err(_)) => return Err("UDP receive error"),
 		Err(_) => return Err("SNTP timed out"),
 	};
-	if n < 48 {
+	if len < 48 {
 		return Err("short SNTP response");
+	}
+	// LI 3 is an unsynchronized server, and stratum 0 a kiss-o'-death
+	if response[0] >> 6 == 3 || response[1] == 0 {
+		return Err("the NTP server is not synchronized");
 	}
 
 	// Transmit timestamp: 32-bit seconds at bytes 40..44, fraction at 44..48,
@@ -214,5 +263,139 @@ async fn sync_once(
 		.ok_or("SNTP timestamp before the Unix epoch")?;
 	// fraction is a 2^32 fixed-point fraction of a second.
 	let millis = unix_secs * 1000 + (frac * 1000 >> 32);
-	Ok(millis)
+	let IpAddress::Ipv4(addr) = addr;
+	Ok(Upstream {
+		unix_millis: millis,
+		stratum: response[1],
+		addr: addr.octets(),
+	})
+}
+
+/// Answer SNTP on `stack` forever, from the board's own clock, staying
+/// silent until it has synced so a client never takes the board's boot time.
+#[cfg(feature = "access_point")]
+async fn serve_sntp(stack: Stack<'static>) {
+	let mut rx_meta = [PacketMetadata::EMPTY; 4];
+	let mut rx_buf = [0u8; 256];
+	let mut tx_meta = [PacketMetadata::EMPTY; 4];
+	let mut tx_buf = [0u8; 256];
+	let mut socket = UdpSocket::new(
+		stack,
+		&mut rx_meta,
+		&mut rx_buf,
+		&mut tx_meta,
+		&mut tx_buf,
+	);
+	if let Err(err) = socket.bind(123) {
+		warn!("SNTP server bind failed: {err:?}");
+		return;
+	}
+	info!("SNTP server answering on the access point");
+	let mut request = [0u8; 48];
+	loop {
+		let Ok((len, meta)) = socket.recv_from(&mut request).await else {
+			continue;
+		};
+		let received = sntp_now();
+		let upstream = critical_section::with(|cs| LAST_SYNC.borrow(cs).get());
+		let Some(upstream) =
+			upstream.filter(|_| SYNCED.load(Ordering::Relaxed))
+		else {
+			debug!("SNTP request before the first sync, not answered");
+			continue;
+		};
+		let Some(reply) = sntp_reply(&request[..len], upstream, received)
+		else {
+			continue;
+		};
+		if let Err(err) = socket.send_to(&reply, meta.endpoint).await {
+			warn!("SNTP reply failed: {err:?}");
+		}
+	}
+}
+
+/// The server reply to an SNTP client `request` received at `received`, from
+/// a clock last synced from `upstream`, `None` for a packet that is not a
+/// client request.
+#[cfg(any(feature = "access_point", test))]
+fn sntp_reply(
+	request: &[u8],
+	upstream: Upstream,
+	received: Duration,
+) -> Option<[u8; 48]> {
+	// mode 3 is a client
+	if request.len() < 48 || request[0] & 0x07 != 3 {
+		return None;
+	}
+	let mut reply = [0u8; 48];
+	// LI 0, the client's version, mode 4 (server)
+	reply[0] = (request[0] & 0x38) | 4;
+	reply[1] = upstream.stratum.saturating_add(1).min(15);
+	// the client's poll interval, and a millisecond's precision (2^-10 s)
+	reply[2] = request[2];
+	reply[3] = (-10i8) as u8;
+	// root dispersion: an eighth of a second, a timer's drift between syncs
+	reply[8..12].copy_from_slice(&0x0000_2000u32.to_be_bytes());
+	reply[12..16].copy_from_slice(&upstream.addr);
+	reply[16..24].copy_from_slice(&ntp_timestamp(Duration::from_millis(
+		upstream.unix_millis,
+	)));
+	// the client's transmit timestamp, which it checks as our originate
+	reply[24..32].copy_from_slice(&request[40..48]);
+	reply[32..40].copy_from_slice(&ntp_timestamp(received));
+	reply[40..48].copy_from_slice(&ntp_timestamp(sntp_now()));
+	Some(reply)
+}
+
+/// `unix` as a 64-bit NTP timestamp: seconds since 1900, then a 2^32
+/// fraction of a second.
+#[cfg(any(feature = "access_point", test))]
+fn ntp_timestamp(unix: Duration) -> [u8; 8] {
+	let secs = (unix.as_secs() + NTP_UNIX_OFFSET_SECS) as u32;
+	let frac = ((unix.subsec_nanos() as u64) << 32) / 1_000_000_000;
+	let mut stamp = [0u8; 8];
+	stamp[..4].copy_from_slice(&secs.to_be_bytes());
+	stamp[4..].copy_from_slice(&(frac as u32).to_be_bytes());
+	stamp
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	fn upstream() -> Upstream {
+		Upstream {
+			unix_millis: 1_800_000_000_000,
+			stratum: 2,
+			addr: [1, 2, 3, 4],
+		}
+	}
+
+	#[beet::test]
+	fn answers_a_client() {
+		let mut request = [0u8; 48];
+		request[0] = 0x23;
+		request[40..48].copy_from_slice(&[9; 8]);
+		let reply =
+			sntp_reply(&request, upstream(), Duration::from_secs(5)).unwrap();
+		// LI 0, version 4, mode 4
+		reply[0].xpect_eq(0x24);
+		reply[1].xpect_eq(3);
+		reply[12..16].to_vec().xpect_eq(alloc::vec![1, 2, 3, 4]);
+		reply[24..32].to_vec().xpect_eq(alloc::vec![9; 8]);
+	}
+
+	#[beet::test]
+	fn ignores_a_server() {
+		let mut request = [0u8; 48];
+		request[0] = 0x24;
+		sntp_reply(&request, upstream(), Duration::ZERO).xpect_none();
+	}
+
+	#[beet::test]
+	fn stamps_ntp_time() {
+		// the Unix epoch is 2208988800 seconds after NTP's, half a second on
+		ntp_timestamp(Duration::from_millis(500))
+			.xpect_eq([0x83, 0xAA, 0x7E, 0x80, 0x80, 0, 0, 0]);
+	}
 }

@@ -19,7 +19,7 @@ extern crate alloc;
 #[beet_esp::main]
 fn main() {
 	App::new()
-		.add_plugins((Esp32Plugin, HealthPlugin, WifiPlugin::from_env()))
+		.add_plugins((Esp32Plugin, HealthPlugin, WifiPlugin::default()))
 		.add_observer(on_discovered)
 		.add_observer(on_removed)
 		.spawn(MdnsBrowser::http())

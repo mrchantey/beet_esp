@@ -6,6 +6,7 @@
      until Ctrl-C. -->
 <Command
 	exe="bash"
-	args={["-c", "cargo run --example socket_echo_server --features tungstenite,action"]}
+	args=["-c", "cargo run --example socket_echo_server --features tungstenite,action"]
 	cwd="/home/pete/me/beet"
+	{OutcomeOverload}
 />

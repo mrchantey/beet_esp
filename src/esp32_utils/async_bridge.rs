@@ -187,10 +187,10 @@ impl<Out> Reply<Out> {
 /// `App`-holding tick future lives on the heap.
 ///
 /// Slots are cheap (a box pointer + task header), and beside the long-lived
-/// drivers the pool now also carries short-lived tasks — one per live socket
-/// connection and one per in-flight `sleep_driver` timer — so 16 leaves
-/// comfortable headroom.
-#[embassy_executor::task(pool_size = 16)]
+/// drivers the pool also carries short-lived tasks, one per live socket
+/// connection and one per closing tcp stream's linger, so 32 leaves headroom
+/// for a proxy box's dozen drivers beside its tunnels.
+#[embassy_executor::task(pool_size = 32)]
 async fn run_boxed(fut: Pin<Box<dyn Future<Output = ()> + 'static>>) {
 	fut.await;
 }
@@ -199,10 +199,26 @@ async fn run_boxed(fut: Pin<Box<dyn Future<Output = ()> + 'static>>) {
 ///
 /// The future may be `!Send` (the thread-mode [`Spawner`] runs it on the
 /// executor's own thread) and lives on the heap, costing one allocation at
-/// startup — long-lived, so no fragmentation.
+/// startup, long-lived, so no fragmentation.
 pub fn spawn_driver(spawner: Spawner, fut: impl Future<Output = ()> + 'static) {
 	let token = run_boxed(Box::pin(fut)).expect("driver task pool exhausted");
 	spawner.spawn(token);
+}
+
+/// Spawn `fut` as a short-lived task if the pool has room, answering whether
+/// it did: for best-effort work a caller can drop, ie a closing socket's
+/// linger.
+pub fn try_spawn_driver(
+	spawner: Spawner,
+	fut: impl Future<Output = ()> + 'static,
+) -> bool {
+	match run_boxed(Box::pin(fut)) {
+		Ok(token) => {
+			spawner.spawn(token);
+			true
+		}
+		Err(_) => false,
+	}
 }
 
 // ---------------------------------------------------------------------------

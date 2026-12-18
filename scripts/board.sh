@@ -1,0 +1,222 @@
+#!/usr/bin/env bash
+# A board's firmware and secrets, run by `main.bsx`'s `board/*` and `box/*`
+# verbs. Every write to a board is a dry run printing its plan unless given
+# `--execute`.
+#
+#   board.sh secrets <role> [--execute]   write the role's secrets partition
+#   board.sh build <bin>                  build a firmware
+#   board.sh flash <bin> [--execute]      build, then flash bootloader, table and app
+#   board.sh monitor <bin>                stream a running firmware's RTT log
+#
+# The secrets come from the launch's environment, where `main.bsx`'s
+# `<Secrets/>` loads `secrets.toml`'s records, and reach the board alone: the
+# partition image lives in a private tmpfs directory removed on exit. A
+# board's labels per role:
+#
+#   station     WIFI_SSID, WIFI_PASSWORD (the home network)
+#   box         the station's, AP_SSID, AP_PASSWORD, and PROXY_CREDENTIAL, the
+#               hex of SHA-256(kiosk:proxy:BOX_PROXY_PASSWORD)
+#   box-client  WIFI_SSID, WIFI_PASSWORD (the box's network), PROXY_USERNAME,
+#               PROXY_PASSWORD
+#
+# With more than one probe connected, name the board with probe-rs's own
+# `PROBE_RS_PROBE=<VID:PID:serial>`, from `probe-rs list`.
+set -euo pipefail
+# a failed `$(record ..)` stops the script, not only its subshell
+shopt -s inherit_errexit
+
+cd "$(dirname "$0")/.."
+
+# the proxy's username and realm, which the box's credential hash is made in
+readonly PROXY_USERNAME=kiosk
+readonly PROXY_REALM=proxy
+readonly CHIP=esp32s3
+
+die() {
+	echo "board: $*" >&2
+	exit 1
+}
+
+# the value of the record named $1, or a refusal naming it
+record() {
+	[[ -n ${!1:-} ]] || die "no \`$1\` record: \`beet secrets/set $1 --role=env_var\` writes it to secrets.toml"
+	printf '%s' "${!1}"
+}
+
+# refuse unless one probe is connected or PROBE_RS_PROBE names one, never
+# printing a serial
+require_probe() {
+	[[ -n ${PROBE_RS_PROBE:-} ]] && return
+	local count
+	count=$(probe-rs list 2>/dev/null | grep -c -- '--' || true)
+	case $count in
+	1) ;;
+	0) die "no probe connected" ;;
+	*) die "$count probes connected: set PROBE_RS_PROBE=<VID:PID:serial> from \`probe-rs list\`" ;;
+	esac
+}
+
+# which board the plan names, without its serial
+probe_name() {
+	if [[ -n ${PROBE_RS_PROBE:-} ]]; then echo "the probe PROBE_RS_PROBE names"; else echo "the one connected probe"; fi
+}
+
+# the offset and size of the `secrets` partition in partitions.csv
+secrets_partition() {
+	awk -F, '$1 ~ /^secrets *$/ { gsub(/ /, ""); print $4, $5 }' partitions.csv
+}
+
+# the role's labels as a JSON object on stdout, read from the environment;
+# each value is exported to jq rather than passed as an argument, so none
+# shows in a process listing. Run in a command substitution, so no export
+# outlives it.
+role_body() {
+	local password
+	case $1 in
+	station)
+		WIFI_SSID=$(record WIFI_SSID)
+		WIFI_PASSWORD=$(record WIFI_PASSWORD)
+		export WIFI_SSID WIFI_PASSWORD
+		jq -cn '{WIFI_SSID: env.WIFI_SSID, WIFI_PASSWORD: env.WIFI_PASSWORD}'
+		;;
+	box)
+		WIFI_SSID=$(record WIFI_SSID)
+		WIFI_PASSWORD=$(record WIFI_PASSWORD)
+		AP_SSID=$(record BOX_AP_SSID)
+		AP_PASSWORD=$(record BOX_AP_PASSWORD)
+		password=$(record BOX_PROXY_PASSWORD)
+		PROXY_CREDENTIAL=$(printf '%s' "$PROXY_USERNAME:$PROXY_REALM:$password" | sha256sum | cut -d' ' -f1)
+		export WIFI_SSID WIFI_PASSWORD AP_SSID AP_PASSWORD PROXY_CREDENTIAL
+		jq -cn '{WIFI_SSID: env.WIFI_SSID, WIFI_PASSWORD: env.WIFI_PASSWORD,
+			AP_SSID: env.AP_SSID, AP_PASSWORD: env.AP_PASSWORD,
+			PROXY_CREDENTIAL: env.PROXY_CREDENTIAL}'
+		;;
+	box-client)
+		WIFI_SSID=$(record BOX_AP_SSID)
+		WIFI_PASSWORD=$(record BOX_AP_PASSWORD)
+		PROXY_PASSWORD=$(record BOX_PROXY_PASSWORD)
+		export WIFI_SSID WIFI_PASSWORD PROXY_PASSWORD PROXY_USERNAME
+		jq -cn '{WIFI_SSID: env.WIFI_SSID, WIFI_PASSWORD: env.WIFI_PASSWORD,
+			PROXY_USERNAME: env.PROXY_USERNAME, PROXY_PASSWORD: env.PROXY_PASSWORD}'
+		;;
+	*) die "unknown role \`$1\`: station, box or box-client" ;;
+	esac
+}
+
+# write the partition image for body $2 of partition size $3 to file $1:
+# `beetsec1`, the body's length as a little-endian u32, the body, then 0xFF
+# to the partition's end, so no earlier body survives past this one
+write_image() {
+	local file=$1 body=$2 size=$3 len
+	# bytes, not characters: an SSID may be any UTF-8
+	len=$(printf '%s' "$body" | wc -c)
+	((len + 12 <= size)) || die "the secrets ($len bytes) overrun the partition ($size bytes)"
+	{
+		printf 'beetsec1'
+		printf "\\x$(printf %02x $((len & 255)))\\x$(printf %02x $((len >> 8 & 255)))\\x$(printf %02x $((len >> 16 & 255)))\\x$(printf %02x $((len >> 24 & 255)))"
+		printf '%s' "$body"
+		head -c $((size - len - 12)) /dev/zero | tr '\0' '\377'
+	} >"$file"
+}
+
+secrets() {
+	local role=${1:?role} execute=${2:-}
+	local body offset size
+	body=$(role_body "$role")
+	read -r offset size <<<"$(secrets_partition)"
+	[[ -n $offset ]] || die "partitions.csv has no \`secrets\` partition"
+	require_probe
+	echo "role \`$role\`: $(jq -r 'keys | join(", ")' <<<"$body")"
+	echo "into the \`secrets\` partition at $offset ($((size)) bytes) of $(probe_name)"
+	if [[ $execute != --execute ]]; then
+		echo "dry run: run the verb's \`execute\` form to write it"
+		return
+	fi
+	local dir
+	dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/board-secrets.XXXXXX")
+	# expanded now: the trap fires after this function's locals are gone
+	# shellcheck disable=SC2064
+	trap "rm -rf '$dir'" EXIT
+	write_image "$dir/secrets.bin" "$body" $((size))
+	# espflash, not probe-rs: probe-rs 0.32 ignores `--base-address` for this
+	# chip, writing the image over the bootloader at 0
+	local port
+	port=$(serial_port)
+	espflash write-bin --chip $CHIP --port "$port" "$offset" "$dir/secrets.bin" 2>&1 | redact
+	espflash read-flash --chip $CHIP --port "$port" "$offset" $((size)) "$dir/readback.bin" 2>&1 | redact
+	cmp -s "$dir/secrets.bin" "$dir/readback.bin" || die "the partition read back differs from what was written"
+	echo "wrote and verified role \`$role\`; the board has reset"
+}
+
+# a tool's output with the board's serial and MAC addresses masked
+redact() {
+	sed -uE 's#/dev/serial/by-id/[^ '"'"']*#<port>#g; s/([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}/<mac>/g'
+}
+
+# the USB serial device of the board the probe names, found by its serial
+# number and never printed
+serial_port() {
+	local serial
+	if [[ -n ${PROBE_RS_PROBE:-} ]]; then
+		serial=${PROBE_RS_PROBE##*:}
+	else
+		serial=$(probe-rs list 2>/dev/null | grep -oE '303a:1001:[^ ]+' | head -1)
+		serial=${serial##*:}
+	fi
+	local port
+	port=$(find /dev/serial/by-id -name "*${serial}*" -print -quit 2>/dev/null)
+	[[ -n $port ]] || die "no serial device for $(probe_name)"
+	printf '%s' "$port"
+}
+
+# the features a firmware binary builds with
+features() {
+	case $1 in
+	proxy-box) echo "--features proxy" ;;
+	beet_esp) echo "" ;;
+	*) die "unknown firmware \`$1\`: proxy-box or beet_esp" ;;
+	esac
+}
+
+elf() {
+	echo "${CARGO_TARGET_DIR:-target}/xtensa-esp32s3-none-elf/release/$1"
+}
+
+build() {
+	local bin=${1:?bin}
+	. ./esp-env.sh
+	# shellcheck disable=SC2046
+	# a shared machine queues its builds
+	local cargo=cargo
+	command -v cargo-queue >/dev/null && cargo=cargo-queue
+	$cargo build --release --bin "$bin" $(features "$bin")
+}
+
+flash() {
+	local bin=${1:?bin} execute=${2:-}
+	features "$bin" >/dev/null
+	require_probe
+	echo "build \`$bin\`, then write its bootloader, partitions.csv and app to $(probe_name), keeping its secrets"
+	if [[ $execute != --execute ]]; then
+		echo "dry run: run the verb's \`execute\` form to flash it"
+		return
+	fi
+	build "$bin"
+	probe-rs download --chip $CHIP --binary-format idf --idf-partition-table partitions.csv "$(elf "$bin")"
+	probe-rs reset --chip $CHIP
+}
+
+monitor() {
+	local bin=${1:?bin}
+	require_probe
+	exec probe-rs attach --chip $CHIP "$(elf "$bin")"
+}
+
+command=${1:-}
+case $command in
+secrets | build | flash | monitor)
+	shift
+	"$command" "$@"
+	;;
+*) die "usage: board.sh secrets <role> [--execute] | build <bin> | flash <bin> [--execute] | monitor <bin>" ;;
+esac

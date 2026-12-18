@@ -7,6 +7,8 @@ use crate::esp32_utils::async_bridge::Queue;
 use crate::esp32_utils::async_bridge::spawn_driver;
 use alloc::sync::Arc;
 use beet::prelude::*;
+use embassy_futures::select::Either;
+use embassy_futures::select::select;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::Duration;
@@ -112,6 +114,8 @@ fn bring_up(world: &mut World) {
 	// the embassy half of beet's `time_ext::sleep` (see `install_beet_sleep`).
 	let spawner = *world.non_send::<embassy_executor::Spawner>();
 	spawn_driver(spawner, sleep_driver());
+	// the board's own secrets, read before any plugin's `Startup` needs one
+	crate::esp32_utils::flash_secrets::insert_board_secrets(world, p.FLASH);
 	// Each esp-hal peripheral is a distinct type, so they key cleanly as
 	// separate resources. A domain plugin removes whichever ones it owns; only
 	// expose the ones a compiled-in domain plugin can actually claim.
@@ -138,11 +142,6 @@ fn bring_up(world: &mut World) {
 		// Alvik driver itself never touches it, so it is left parked otherwise.
 		world.insert_non_send(p.USB_DEVICE);
 	}
-
-	// Without a domain plugin there are no peripherals to expose; `world` is then
-	// only here to keep `bring_up` an exclusive system that runs in `PreStartup`.
-	#[cfg(not(any(feature = "led", feature = "wifi", feature = "alvik")))]
-	let _ = world;
 }
 
 /// Point bevy's monotonic [`Instant`] at the esp-hal `SYSTIMER`.
@@ -176,21 +175,23 @@ fn install_bevy_clock() {
 }
 
 /// Pending cross-executor sleeps: duration in µs plus the completion signal the
-/// sleeper awaits. Depth 8 covers the realistic concurrent-sleep count (eg one
-/// redial backoff per socket); a full queue resolves immediately with a warn.
-static SLEEP_QUEUE: Queue<(u64, Arc<Signal<CriticalSectionRawMutex, ()>>), 8> =
+/// sleeper awaits. One driver drains it at once, so the depth only covers a
+/// burst arriving within one poll, ie a proxy box's accept loops each starting
+/// a head timeout; a full queue resolves immediately with a warn.
+static SLEEP_QUEUE: Queue<(u64, Arc<Signal<CriticalSectionRawMutex, ()>>), 32> =
 	Queue::new();
 
 /// Back beet's cross-platform [`time_ext::sleep`] with the embassy timer.
 ///
-/// beet async tasks sleep through `time_ext::sleep` — notably a
-/// [`PersistentSocket`]'s redial backoff — which has no source on a bare target
-/// until one is installed (see `time_ext::set_sleep`).
+/// beet async tasks sleep through `time_ext::sleep`, notably a
+/// [`PersistentSocket`]'s redial backoff and every `async_ext::timeout`, which
+/// has no source on a bare target until one is installed (see
+/// `time_ext::set_sleep`).
 ///
 /// The hook must not await `embassy_time::Timer` directly: it is polled by a
 /// *beet* task (a bevy-pool waker), and embassy's integrated timer queue panics
 /// on foreign wakers. So the timer runs embassy-side ([`sleep_driver`]) and the
-/// hook awaits a [`Signal`], which is executor-agnostic — the same bridge shape
+/// hook awaits a [`Signal`], which is executor-agnostic, the same bridge shape
 /// as [`AsyncBridge`](crate::esp32_utils::async_bridge::AsyncBridge)'s replies.
 fn install_beet_sleep() {
 	time_ext::set_sleep(|duration| {
@@ -208,20 +209,40 @@ fn install_beet_sleep() {
 	.unwrap_or_else(|_| warn!("a sleep source was already installed"));
 }
 
-/// Embassy side of [`install_beet_sleep`]: give each queued sleep its own timer
-/// task, so concurrent sleeps never serialize behind one another.
+/// Embassy side of [`install_beet_sleep`]: one task holding every pending
+/// sleep's deadline, waking at the earliest, so concurrent sleeps never
+/// serialize and never take a task slot each. A sleep whose sleeper has gone,
+/// ie a timeout whose future finished first, is forgotten.
 async fn sleep_driver() {
-	// SAFETY: `sleep_driver` is spawned on the embassy executor (see
-	// `bring_up`), so the current-executor lookup runs within a task as the
-	// contract requires.
-	let spawner =
-		unsafe { embassy_executor::Spawner::for_current_executor() }.await;
+	let mut pending: Vec<(
+		embassy_time::Instant,
+		Arc<Signal<CriticalSectionRawMutex, ()>>,
+	)> = Vec::new();
 	loop {
-		let (micros, signal) = SLEEP_QUEUE.recv().await;
-		spawn_driver(spawner, async move {
-			Timer::after(Duration::from_micros(micros)).await;
-			signal.signal(());
-		});
+		pending.retain(|(_, signal)| Arc::strong_count(signal) > 1);
+		let next = pending.iter().map(|(deadline, _)| *deadline).min();
+		let earliest = async {
+			match next {
+				Some(deadline) => Timer::at(deadline).await,
+				None => core::future::pending().await,
+			}
+		};
+		match select(SLEEP_QUEUE.recv(), earliest).await {
+			Either::First((micros, signal)) => pending.push((
+				embassy_time::Instant::now() + Duration::from_micros(micros),
+				signal,
+			)),
+			Either::Second(()) => {
+				let now = embassy_time::Instant::now();
+				pending.retain(|(deadline, signal)| match *deadline <= now {
+					true => {
+						signal.signal(());
+						false
+					}
+					false => true,
+				});
+			}
+		}
 	}
 }
 

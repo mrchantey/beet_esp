@@ -52,7 +52,7 @@ fn main() {
 		HealthPlugin,
 		// The static IPv4 comes from the `WIFI_STATIC_IP` env var, so a
 		// controller reaches the device at a fixed address with no lookup.
-		WifiPlugin::from_env().with_env_static_ip(),
+		WifiPlugin::default().with_env_static_ip(),
 		RouterPlugin,
 		EspScenePlugin,
 	))

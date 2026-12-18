@@ -20,7 +20,7 @@ const POLL_SECS: u64 = 10;
 #[beet_esp::main]
 fn main() {
 	App::new()
-		.add_plugins((Esp32Plugin, HealthPlugin, WifiPlugin::from_env()))
+		.add_plugins((Esp32Plugin, HealthPlugin, WifiPlugin::default()))
 		.add_systems(Startup, ping_example_com)
 		.add_systems(Update, poll_example_com)
 		.run();

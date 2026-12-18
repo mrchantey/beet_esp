@@ -72,10 +72,14 @@ Confirm access with `probe-rs info --chip esp32s3`: the node becomes
 `group=wheel crw-rw----` and it attaches (`Xtensa Chip IDCODE ...`).
 
 ```shell
-# 5. Wi-Fi credentials. The firmware reads BEET_WIFI_SSID / BEET_WIFI_PASSWORD
-#    via env! at compile time (build.rs exposes them from .env), so the build
-#    fails without them. Copy the template and fill in your network.
-cp .env.example .env   # then edit BEET_WIFI_SSID / BEET_WIFI_PASSWORD
+# 5. Wi-Fi credentials. No firmware carries one: each board reads its own from
+#    its `secrets` flash partition, written from this directory's sealed
+#    secrets.toml. Set the records once, then write each board's role (a dry
+#    run until its `execute` form; with two boards, PROBE_RS_PROBE names one).
+beet secrets/set WIFI_SSID --role=env_var
+beet secrets/set WIFI_PASSWORD --role=env_var
+beet board/secrets/station/execute
+cp .env.example .env   # optional: a static IP, the socket server, BEET_REMOTE_URL
 ```
 
 Note the build honours a global `CARGO_TARGET_DIR` if set (this machine points it

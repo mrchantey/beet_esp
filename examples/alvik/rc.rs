@@ -47,7 +47,7 @@ fn main() {
 		.add_plugins((
 			Esp32Plugin,
 			HealthPlugin,
-			WifiPlugin::from_env().with_static_ip(ALVIK_IP),
+			WifiPlugin::default().with_static_ip(ALVIK_IP),
 			AlvikPlugin,
 			RouterPlugin,
 		))

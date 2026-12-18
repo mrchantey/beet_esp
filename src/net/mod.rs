@@ -14,10 +14,16 @@
 //!   `exchange_ext::handler(..)` or a `Router::with_defaults()` over its routes,
 //!   and each request is dispatched through beet's async action layer.
 //!
+//! - beet's **tcp seam** over `embassy-net` (see [`tcp`]), so a protocol owning
+//!   its connections runs here unchanged, ie beet's forward proxy, served from
+//!   an [`access_point`] and dialing on the station (see [`proxy`]).
+//!
 //! [`WifiPlugin`] brings the station up, runs DHCP, and shares the [`Stack`] so
 //! both the client driver and any [`HttpServer`] accept loop can open sockets.
+//! Its credentials are the board's secrets, never compiled in.
 
 use crate::esp32_utils::async_bridge::spawn_driver;
+use crate::esp32_utils::flash_secrets::BoardSecrets;
 use beet::prelude::*;
 use embassy_executor::Spawner;
 use embassy_net::Ipv4Address;
@@ -34,8 +40,11 @@ use esp_radio::wifi::ControllerConfig;
 use esp_radio::wifi::Interface;
 use esp_radio::wifi::WifiController;
 use esp_radio::wifi::sta::StationConfig;
-use static_cell::StaticCell;
 
+#[cfg(feature = "access_point")]
+pub mod access_point;
+#[cfg(all(test, feature = "box_client"))]
+pub(crate) mod box_client;
 pub mod http_client;
 #[cfg(feature = "action")]
 pub mod http_server;
@@ -43,50 +52,59 @@ pub mod http_server;
 pub mod mdns;
 #[cfg(feature = "mdns")]
 pub mod mdns_browser;
+#[cfg(feature = "proxy")]
+pub mod proxy;
 #[cfg(feature = "sockets")]
 pub mod socket_client;
+pub mod tcp;
 #[cfg(feature = "secure")]
 pub mod tls_client;
 
+#[cfg(feature = "access_point")]
+pub use access_point::AccessPoint;
+#[cfg(feature = "access_point")]
+pub use access_point::AccessPointStack;
 #[cfg(feature = "mdns")]
 pub use mdns::MDns;
 #[cfg(feature = "mdns")]
 pub use mdns_browser::EmbassyUdpEndpoint;
 #[cfg(feature = "mdns")]
 pub use mdns_browser::EmbassyUdpSocket;
+#[cfg(feature = "proxy")]
+pub use proxy::EspProxyPlugin;
+pub use tcp::EmbassyTcpDialer;
+pub use tcp::EmbassyTcpListener;
+pub use tcp::EmbassyTcpStream;
+pub use tcp::TcpBuffers;
 
 /// Brings up the Wi-Fi station and `embassy-net` stack, then shares the
 /// [`Stack`] so the client and any [`HttpServer`] can open sockets.
 ///
 /// Add it after [`Esp32Plugin`](crate::esp32_plugin::Esp32Plugin) (which exposes
-/// the `WIFI` peripheral). The station joins the given AP via DHCP; once up, the
-/// client driver services [`Request::send`] calls and each [`HttpServer`] entity
-/// gets its own accept loop.
+/// the `WIFI` peripheral and reads the [`BoardSecrets`]). The station joins the
+/// network named by the board's `WIFI_SSID` and `WIFI_PASSWORD` secrets via
+/// DHCP; once up, the client driver services [`Request::send`] calls and each
+/// [`HttpServer`] entity gets its own accept loop.
+///
+/// [`with_access_point`](Self::with_access_point) also serves a WPA2 access
+/// point on a second stack, shared as an [`AccessPointStack`], the radio
+/// running both at once.
+#[derive(Default)]
 pub struct WifiPlugin {
-	ssid: &'static str,
-	password: &'static str,
 	/// An optional static IPv4 for the station; `None` uses DHCP. The device's
 	/// address is a link concern, shared by every socket (server, client, mDNS),
 	/// so it lives here on the connection, not on a single `HttpServer`.
 	static_ip: Option<[u8; 4]>,
+	/// The access point served beside the station, if any.
+	#[cfg(feature = "access_point")]
+	access_point: Option<access_point::AccessPoint>,
 }
 
 impl WifiPlugin {
-	/// Join the AP named by `ssid` using `password` (eg from `env!("BEET_WIFI_SSID")`).
-	pub fn new(ssid: &'static str, password: &'static str) -> Self {
-		Self {
-			ssid,
-			password,
-			static_ip: None,
-		}
-	}
-
-	/// Join the AP named by the `BEET_WIFI_SSID`/`BEET_WIFI_PASSWORD` env vars,
-	/// which `build.rs` exposes from the local `.env` (so credentials stay
-	/// uncommitted).
-	pub fn from_env() -> Self {
-		Self::new(env!("BEET_WIFI_SSID"), env!("BEET_WIFI_PASSWORD"))
-	}
+	/// The board secret naming the network the station joins.
+	pub const SSID: &'static str = "WIFI_SSID";
+	/// The board secret holding the station's passphrase.
+	pub const PASSWORD: &'static str = "WIFI_PASSWORD";
 
 	/// Assign an explicit static IPv4 for the station. A `/24` is assumed with
 	/// the gateway at `.1`. Absent any static IP, the station uses DHCP.
@@ -103,10 +121,20 @@ impl WifiPlugin {
 		self.static_ip = option_env!("BEET_WIFI_STATIC_IP").map(parse_ipv4);
 		self
 	}
+
+	/// Also serve `access_point` beside the station.
+	#[cfg(feature = "access_point")]
+	pub fn with_access_point(
+		mut self,
+		access_point: access_point::AccessPoint,
+	) -> Self {
+		self.access_point = Some(access_point);
+		self
+	}
 }
 
 /// Parse a dotted IPv4 string (eg `192.168.0.50`) into octets. Panics on a
-/// malformed address — the value is a compile-time `.env` literal, so a bad one
+/// malformed address: the value is a compile-time `.env` literal, so a bad one
 /// is a build-config error.
 fn parse_ipv4(addr: &str) -> [u8; 4] {
 	let mut octets = [0u8; 4];
@@ -123,9 +151,9 @@ fn parse_ipv4(addr: &str) -> [u8; 4] {
 impl Plugin for WifiPlugin {
 	fn build(&self, app: &mut App) {
 		app.insert_resource(WifiConfig {
-			ssid: self.ssid,
-			password: self.password,
 			static_ip: self.static_ip,
+			#[cfg(feature = "access_point")]
+			access_point: self.access_point.clone(),
 		})
 		.add_systems(Startup, start_wifi);
 
@@ -158,42 +186,69 @@ impl Plugin for WifiPlugin {
 	}
 }
 
-/// Station config, stashed by [`WifiPlugin`] for [`start_wifi`] to read: the AP
-/// credentials plus an optional static IPv4 (`None` = DHCP).
+/// What [`WifiPlugin`] stashes for [`start_wifi`] to read: an optional static
+/// IPv4 (`None` = DHCP) and the access point to serve.
 #[derive(Resource, Clone)]
 struct WifiConfig {
-	ssid: &'static str,
-	password: &'static str,
 	static_ip: Option<[u8; 4]>,
+	#[cfg(feature = "access_point")]
+	access_point: Option<access_point::AccessPoint>,
 }
 
-/// Claim the `WIFI` peripheral, join the AP, start DHCP and the network task,
-/// and spawn the client driver. Exclusive so it can pull the non-send peripheral
-/// and [`Spawner`], and publish the resulting [`Stack`].
+/// smoltcp sockets on the station stack: DHCP, DNS, the client, a server's
+/// accept loop, mDNS and a WebSocket each hold one, and a proxy box dials one
+/// per tunnel. Allocated on the heap (PSRAM), so the headroom is cheap.
+const STATION_SOCKETS: usize = 24;
+
+/// Claim the `WIFI` peripheral, configure the radio from the board's secrets,
+/// start the network tasks, and spawn the client driver. Exclusive so it can
+/// pull the non-send peripheral and [`Spawner`], and publish the resulting
+/// [`Stack`].
 ///
-/// Runs in `Startup`, after `bring_up`'s `PreStartup` (so the chip, embassy and
-/// the radio scheduler are already running).
+/// Runs in `Startup`, after `bring_up`'s `PreStartup` (so the chip, embassy,
+/// the radio scheduler and the board's secrets are already there).
 fn start_wifi(world: &mut World) {
 	let config = world.resource::<WifiConfig>().clone();
+	let secrets = world.resource::<BoardSecrets>().clone();
 	let wifi = world.remove_non_send::<WIFI<'static>>().expect(
-		"add Esp32Plugin before WifiPlugin — bring_up provides the WIFI peripheral",
+		"add Esp32Plugin before WifiPlugin, bring_up provides the WIFI peripheral",
 	);
 	let spawner = *world.non_send::<Spawner>();
 
-	let station_config = RadioConfig::Station(
-		StationConfig::default()
-			.with_ssid(config.ssid)
-			.with_password(config.password.into()),
-	);
+	let station = match station_config(&secrets) {
+		Ok(station) => station,
+		Err(err) => {
+			world.handle_command_error::<WifiPlugin>(err);
+			return;
+		}
+	};
+	cfg_if! {
+		if #[cfg(feature = "access_point")] {
+			let radio_config = match &config.access_point {
+				Some(access_point) => match access_point.radio_config(&secrets) {
+					Ok(access_point) => {
+						RadioConfig::AccessPointStation(station, access_point)
+					}
+					Err(err) => {
+						world.handle_command_error::<WifiPlugin>(err);
+						return;
+					}
+				},
+				None => RadioConfig::Station(station),
+			};
+		} else {
+			let radio_config = RadioConfig::Station(station);
+		}
+	}
 	let (controller, interfaces) = esp_radio::wifi::new(
 		wifi,
-		ControllerConfig::default().with_initial_config(station_config),
+		ControllerConfig::default().with_initial_config(radio_config),
 	)
 	.expect("failed to initialize Wi-Fi controller");
 
 	// A static IP (a `/24` with the gateway at `.1`) brings the stack up at a
 	// known address; otherwise DHCP assigns one. Configured here at station
-	// bring-up so every socket — server, client, mDNS — sees the same address
+	// bring-up so every socket (server, client, mDNS) sees the same address
 	// from the start.
 	let net_config = match config.static_ip {
 		Some([a, b, c, d]) => {
@@ -208,26 +263,27 @@ fn start_wifi(world: &mut World) {
 	let rng = Rng::new();
 	let seed = ((rng.random() as u64) << 32) | rng.random() as u64;
 
-	// smoltcp socket budget. DHCP holds one for the stack's life; an HTTP server
-	// accept loop and an HTTP client GET each take one; the `mdns` responder/
-	// resolver task adds a persistent UDP socket. With mDNS active, a client GET
-	// issued while the server is listening pushed past the old budget of 4 and
-	// smoltcp panicked ("adding a socket to a full SocketSet"), so allow 6 — plus
-	// one more for a live WebSocket client socket under `sockets`.
-	#[cfg(feature = "sockets")]
-	const STACK_SOCKETS: usize = 7;
-	#[cfg(not(feature = "sockets"))]
-	const STACK_SOCKETS: usize = 6;
-	static RESOURCES: StaticCell<StackResources<STACK_SOCKETS>> =
-		StaticCell::new();
-	let resources = RESOURCES.init(StackResources::new());
+	let resources =
+		Box::leak(Box::new(StackResources::<STATION_SOCKETS>::new()));
 	let (stack, runner) =
 		embassy_net::new(interfaces.station, net_config, resources, seed);
 
-	info!("Wi-Fi station joining `{}`", config.ssid);
+	info!("Wi-Fi station joining");
 	spawn_driver(spawner, connection_loop(controller));
 	spawn_driver(spawner, net_loop(runner));
 	spawn_driver(spawner, http_client::client_driver(stack));
+
+	// The access point's own stack, sharing nothing with the station's: no
+	// route joins the two.
+	#[cfg(feature = "access_point")]
+	if let Some(access_point) = &config.access_point {
+		let ap_stack = access_point.start(
+			spawner,
+			interfaces.access_point,
+			seed.wrapping_add(1),
+		);
+		world.insert_non_send(ap_stack);
+	}
 
 	// Register the ESP32 transport so beet's `Request::send` routes here. It is
 	// a one-time install; a second `WifiPlugin` (or a transport feature compiled
@@ -255,7 +311,17 @@ fn start_wifi(world: &mut World) {
 	world.insert_non_send(stack);
 }
 
-/// Keep the station associated, reconnecting on drop-out — same shape as the
+/// The station's radio config, joining the network the board's secrets name.
+fn station_config(secrets: &BoardSecrets) -> Result<StationConfig> {
+	let ssid = secrets.read_now(WifiPlugin::SSID)?;
+	let password = secrets.read_now(WifiPlugin::PASSWORD)?;
+	StationConfig::default()
+		.with_ssid(ssid.expose())
+		.with_password(password.expose().into())
+		.xok()
+}
+
+/// Keep the station associated, reconnecting on drop-out, the same shape as the
 /// stock `wifi-client`/`wifi-server` examples.
 async fn connection_loop(mut controller: WifiController<'static>) {
 	loop {

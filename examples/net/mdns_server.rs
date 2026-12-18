@@ -42,7 +42,7 @@ const PROBE_SECS: u64 = 4;
 #[beet_esp::main]
 fn main() {
 	App::new()
-		.add_plugins((Esp32Plugin, HealthPlugin, WifiPlugin::from_env()))
+		.add_plugins((Esp32Plugin, HealthPlugin, WifiPlugin::default()))
 		.init_resource::<Visits>()
 		.spawn((
 			HttpServer::new(8080),

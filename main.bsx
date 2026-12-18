@@ -28,12 +28,43 @@ Two kinds of verb:
 
         beet socket-server   # run the host echo server (Ctrl-C to stop)
 
+  - board secrets (board/secrets/<role>): write a board's `secrets` flash
+    partition from this directory's sealed `secrets.toml`, which `<Secrets/>`
+    loads into the launch's environment. No firmware carries a credential, so a
+    fresh board runs nothing that needs one until its role is written. Each verb
+    prints its plan; its `execute` form writes the board. With two boards
+    plugged in, name one with `PROBE_RS_PROBE=<VID:PID:serial>`.
+
+        beet board/secrets/station            # the home network, any station firmware
+        beet board/secrets/box                # the proxy box: uplink, access point, proxy credential
+        beet board/secrets/box-client         # a board on the box's network, ie the test client
+        beet board/secrets/box/execute        # ..and write it
+
+  - the proxy box (box/*): build, flash and watch `src/bin/proxy-box.rs`, whose
+    RTT log is the audit of every tunnel. `box/flash` prints its plan, its
+    `execute` form flashes then monitors.
+
+        beet box/build
+        beet box/flash/execute
+        beet box/monitor
+
+  - secrets (secrets/*): beet's secrets verbs over `secrets.toml`, each record
+    an `env_var` so the launch loads it for the board verbs. The home network's
+    `WIFI_SSID` and `WIFI_PASSWORD` are typed in, the box's are minted:
+
+        beet secrets/set WIFI_SSID --role=env_var
+        beet secrets/set BOX_AP_SSID --role=env_var --value=beet-box
+        beet secrets/set BOX_AP_PASSWORD --role=env_var --generate
+        beet secrets/set BOX_PROXY_PASSWORD --role=env_var --generate
+
 `RejectUnknownParams` refuses a flag no verb declares, so `beet dump --ulr=..`
 answers `did you mean --url?` rather than driving the `.env` device. `run`
 forwards the rest to the device route it fires.
 -->
 <CliServer {(CallOnReady, RejectUnknownParams)}>
 <Router {HelpHandler}>
+	<Secrets/>
+	<Route path="secrets" bx:cfg="feature:vault"><SecretsRoutes/></Route>
 	<SceneLoad/>
 	<SceneRun/>
 	<SceneDump/>
@@ -51,6 +82,37 @@ forwards the rest to the device route it fires.
 	</Route>
 	<Route path="socket-server" {ExchangeSequence}>
 		<Instance document="templates/infra/socket-server.bsx"/>
+	</Route>
+	<Route path="board/secrets/station" {ExchangeSequence}>
+		<Command exe="scripts/board.sh" args=["secrets", "station"] {OutcomeOverload}/>
+	</Route>
+	<Route path="board/secrets/station/execute" {ExchangeSequence}>
+		<Command exe="scripts/board.sh" args=["secrets", "station", "--execute"] {OutcomeOverload}/>
+	</Route>
+	<Route path="board/secrets/box" {ExchangeSequence}>
+		<Command exe="scripts/board.sh" args=["secrets", "box"] {OutcomeOverload}/>
+	</Route>
+	<Route path="board/secrets/box/execute" {ExchangeSequence}>
+		<Command exe="scripts/board.sh" args=["secrets", "box", "--execute"] {OutcomeOverload}/>
+	</Route>
+	<Route path="board/secrets/box-client" {ExchangeSequence}>
+		<Command exe="scripts/board.sh" args=["secrets", "box-client"] {OutcomeOverload}/>
+	</Route>
+	<Route path="board/secrets/box-client/execute" {ExchangeSequence}>
+		<Command exe="scripts/board.sh" args=["secrets", "box-client", "--execute"] {OutcomeOverload}/>
+	</Route>
+	<Route path="box/build" {ExchangeSequence}>
+		<Command exe="scripts/board.sh" args=["build", "proxy-box"] {OutcomeOverload}/>
+	</Route>
+	<Route path="box/flash" {ExchangeSequence}>
+		<Command exe="scripts/board.sh" args=["flash", "proxy-box"] {OutcomeOverload}/>
+	</Route>
+	<Route path="box/flash/execute" {ExchangeSequence}>
+		<Command exe="scripts/board.sh" args=["flash", "proxy-box", "--execute"] {OutcomeOverload}/>
+		<Command exe="scripts/board.sh" args=["monitor", "proxy-box"] {OutcomeOverload}/>
+	</Route>
+	<Route path="box/monitor" {ExchangeSequence}>
+		<Command exe="scripts/board.sh" args=["monitor", "proxy-box"] {OutcomeOverload}/>
 	</Route>
 </Router>
 </CliServer>

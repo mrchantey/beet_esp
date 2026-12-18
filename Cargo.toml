@@ -30,6 +30,16 @@ path              = "src/main.rs"
 required-features = ["device", "led", "router", "wifi"]
 test              = false
 
+# The proxy box: an access point serving nothing but DHCP, SNTP and beet's
+# authenticated forward proxy, dialing out on its station. Its credentials are the
+# board's secrets (`beet board/secrets`), flashed by `beet box/flash`.
+# `test = false`: the firmware never exits.
+[[bin]]
+name              = "proxy-box"
+path              = "src/bin/proxy-box.rs"
+required-features = ["proxy"]
+test              = false
+
 # The AlvikCarrier (STM32) firmware flasher: a USB↔UART1 bridge into the STM32
 # ROM bootloader, so host-side `stm32flash` can write a new carrier `.bin`. Reuses
 # the `alvik` peripheral exposure (UART1 + BOOT0/RESET GPIOs + USB-Serial-JTAG).
@@ -68,6 +78,9 @@ device = [
   # RNG): beet's `json` turns on `rand`, so every router or Wi-Fi firmware links
   # getrandom, whose `custom` backend needs it defined.
   "dep:getrandom",
+  # The board's secrets, read from its `secrets` flash partition.
+  "dep:esp-storage",
+  "dep:embedded-storage",
   # The scene-server firmware always serves over Wi-Fi, so the hardware build
   # pulls the radio stack in. The `wifi` feature itself stays separate so the
   # `net` module gates on it, but any `device` build implies it.
@@ -98,6 +111,14 @@ ble = ["device", "dep:esp-radio", "esp-radio/ble", "dep:trouble-host", "dep:bt-h
 # SNTP wall clock (the `clock` module): a UDP NTP client that installs beet's
 # `time_ext::now` source once synced. Builds on `wifi` (shares the network stack).
 clock = ["wifi"]
+# A WPA2 access point beside the station (`net::access_point`), on a stack of
+# its own with a DHCP server (edge-dhcp) and no route to the station's network.
+access_point = ["wifi", "dep:edge-dhcp", "dep:edge-nal"]
+# The proxy box (`src/bin/proxy-box.rs`): beet's authenticated forward proxy
+# listening on the access point and dialing on the station (`net::proxy`), the
+# board answering SNTP on the access point from the clock it keeps upstream.
+# `random` gives the proxy's nonces the hardware RNG.
+proxy = ["access_point", "clock", "action", "random", "beet/proxy"]
 # beet's `FastRandom` and `SecureRandom` on this bare no_std target: turns on `beet/rand`, its
 # entropy the getrandom `custom` backend every `device` build provides.
 random = ["device", "beet/rand"]
@@ -138,7 +159,15 @@ coex = ["wifi", "ble", "esp-radio/coex"]
 # the embassy TcpSocket, trusting exactly beet's pinned dev certificate (embedded
 # at build time — see build.rs `embed_dev_cert` and `net::tls_client`). Builds on
 # `wifi` (the http client); `sockets` on top secures the socket client too.
-secure = ["wifi", "dep:embedded-tls", "dep:rand_core", "dep:p256", "dep:sha2"]
+secure = ["tls", "dep:p256", "dep:sha2"]
+# embedded-tls and the hardware RNG it draws from (`utils::random::EspRng`),
+# without a verifier: `secure` adds the pinned one.
+tls = ["wifi", "dep:embedded-tls", "dep:rand_core"]
+# The on-device tests of the proxy box (`net::box_client`), for a second board
+# whose `box-client` secrets join the box's access point: the test app joins
+# it, keeps time from the box, and checks what the proxy lets through.
+# `cargo test -p beet_esp --lib --features box_client`.
+box_client = ["tls", "clock", "action", "random", "beet/proxy"]
 
 # Examples are grouped into subdirectories (led/, net/, esp32/, app/,
 # scripting/), so each needs an explicit path. They only build when their
@@ -398,6 +427,17 @@ sha2 = { version = "0.10", default-features = false, optional = true }
 # getrandom's `custom` backend (selected in .cargo/config.toml), its entropy
 # symbol `src/utils/random.rs`, pulled in by every `device` build.
 getrandom = { version = "0.3", optional = true }
+
+# Flash reads for the board's secrets partition (`esp32_utils::flash_secrets`),
+# found through esp-bootloader-esp-idf's partition table API.
+esp-storage = { version = "0.9.0", optional = true, features = ["esp32s3"] }
+embedded-storage = { version = "0.3", optional = true }
+
+# The DHCP server the `proxy` box runs on its access point (`net::access_point`),
+# over this crate's own edge-nal adapter rather than edge-nal-embassy, whose
+# default features turn on IPv6 across embassy-net.
+edge-dhcp = { version = "0.8.1", optional = true, default-features = false, features = ["io", "log"] }
+edge-nal = { version = "0.7", optional = true }
 
 critical-section = { version = "1.2.0", optional = true }
 # Extension-trait macro (`#[extend::ext]`), matching beet's version. Used by the

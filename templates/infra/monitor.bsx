@@ -6,6 +6,7 @@
      Streams until Ctrl-C. -->
 <Command
 	exe="bash"
-	args={["-c", "probe-rs attach --chip esp32s3 ${CARGO_TARGET_DIR:-target}/xtensa-esp32s3-none-elf/release/beet_esp"]}
+	args=["-c", "probe-rs attach --chip esp32s3 ${CARGO_TARGET_DIR:-target}/xtensa-esp32s3-none-elf/release/beet_esp"]
 	cwd="/home/pete/me/beet_esp"
+	{OutcomeOverload}
 />

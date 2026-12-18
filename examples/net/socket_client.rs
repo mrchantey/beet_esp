@@ -1,7 +1,7 @@
 //! Wi-Fi WebSocket client as a Bevy app, using beet's socket types.
 //!
-//! [`WifiPlugin`] joins the AP named by the `BEET_WIFI_SSID`/`BEET_WIFI_PASSWORD`
-//! env vars and installs the esp `Socket::connect` transport. On `Startup` a
+//! [`WifiPlugin`] joins the network the board's `WIFI_SSID`/`WIFI_PASSWORD`
+//! secrets name and installs the esp `Socket::connect` transport. On `Startup` a
 //! [`Socket`] connects to `BEET_SOCKET_SERVER` (from the local `.env`); on
 //! [`SocketReady`] it sends a text message and logs every message the server
 //! echoes back, then closes cleanly when the echo returns.
@@ -26,7 +26,7 @@ const SOCKET_SERVER: Option<&str> = option_env!("BEET_SOCKET_SERVER");
 #[beet_esp::main]
 fn main() {
 	App::new()
-		.add_plugins((Esp32Plugin, HealthPlugin, WifiPlugin::from_env()))
+		.add_plugins((Esp32Plugin, HealthPlugin, WifiPlugin::default()))
 		.add_systems(Startup, connect_socket)
 		.run();
 }

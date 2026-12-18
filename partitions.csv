@@ -1,0 +1,11 @@
+# The board's flash layout, passed to probe-rs by `.cargo/config.toml`'s runner
+# and the board verbs. `secrets` holds the board's own secrets
+# (`esp32_utils::flash_secrets`), written by `beet board/secrets/<role>`. It
+# sits alone in the last 64 KiB block of the 16 MB flash because probe-rs
+# erases in 64 KiB blocks: an app flash writing the bootloader and this table
+# clears everything below 0x10000, so a partition there would not survive it.
+# Name,   Type, SubType,   Offset,   Size
+nvs,      data, nvs,       0x9000,   0x4000,
+phy_init, data, phy,       0xf000,   0x1000,
+factory,  app,  factory,   0x10000,  0xfe0000,
+secrets,  data, undefined, 0xff0000, 0x10000,
