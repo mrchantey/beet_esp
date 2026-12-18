@@ -1,4 +1,4 @@
-//! beet's [`TcpStream`], [`TcpListener`] and [`TcpDialer`] over `embassy-net`.
+//! beet's [`ByteStream`], [`StreamListener`] and [`StreamDialer`] over `embassy-net`.
 //!
 //! The esp half of beet's tcp seam: a protocol owning its own connections,
 //! ie beet's forward proxy, runs unchanged over these as over `async-io`
@@ -95,7 +95,7 @@ impl EmbassyTcpListener {
 	}
 }
 
-impl TcpListener for EmbassyTcpListener {
+impl StreamListener for EmbassyTcpListener {
 	type Stream<'a> = EmbassyTcpStream;
 
 	async fn accept(&self) -> Result<EmbassyTcpStream> {
@@ -111,6 +111,15 @@ impl TcpListener for EmbassyTcpListener {
 			.await
 			.map_err(|err| bevyhow!("tcp accept failed: {err:?}"))?;
 		stream.xok()
+	}
+
+	fn local_addr(&self) -> Result<StreamAddr> {
+		let IpAddress::Ipv4(ip) = self
+			.endpoint
+			.addr
+			.ok_or_else(|| bevyhow!("listening on every address"))?;
+		StreamAddr::from(SocketAddr::new(IpAddr::V4(ip), self.endpoint.port))
+			.xok()
 	}
 }
 
@@ -168,7 +177,7 @@ impl EmbassyTcpDialer {
 	}
 }
 
-impl TcpDialer for EmbassyTcpDialer {
+impl StreamDialer for EmbassyTcpDialer {
 	type Stream<'a> = EmbassyTcpStream;
 
 	async fn dial(&self, host: &str, port: u16) -> Result<EmbassyTcpStream> {
@@ -231,7 +240,7 @@ impl EmbassyTcpStream {
 	}
 }
 
-impl TcpStream for EmbassyTcpStream {
+impl ByteStream for EmbassyTcpStream {
 	async fn read(&mut self, buf: &mut [u8]) -> Result<usize> {
 		self.socket()
 			.read(buf)
@@ -259,13 +268,13 @@ impl TcpStream for EmbassyTcpStream {
 		self.flush().await
 	}
 
-	fn peer_addr(&self) -> Result<SocketAddr> {
+	fn peer_addr(&self) -> Result<StreamAddr> {
 		let endpoint = self
 			.socket_ref()
 			.remote_endpoint()
 			.ok_or_else(|| bevyhow!("tcp stream is not connected"))?;
 		let IpAddress::Ipv4(ip) = endpoint.addr;
-		SocketAddr::new(IpAddr::V4(ip), endpoint.port).xok()
+		StreamAddr::from(SocketAddr::new(IpAddr::V4(ip), endpoint.port)).xok()
 	}
 
 	// embassy's readiness waits for buffered bytes or room alone, never a

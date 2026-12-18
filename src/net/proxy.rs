@@ -124,7 +124,10 @@ fn start_esp_proxy(
 			}
 		}
 		entity
-			.insert(Listening(SocketAddr::new(host.into(), port)))
+			.insert(Listening(StreamAddr::from(SocketAddr::new(
+				host.into(),
+				port,
+			))))
 			.await?;
 		shutdown.wait().await;
 		Ok(())

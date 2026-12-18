@@ -196,7 +196,7 @@ async fn fetch_through_proxy(
 	String::from_utf8_lossy(line).into_owned().xok()
 }
 
-/// A beet [`TcpStream`] as the `embedded-io-async` transport embedded-tls
+/// A beet [`ByteStream`] as the `embedded-io-async` transport embedded-tls
 /// reads and writes.
 struct IoStream<S>(S);
 
@@ -204,7 +204,7 @@ impl<S> embedded_io_async::ErrorType for IoStream<S> {
 	type Error = embedded_io_async::ErrorKind;
 }
 
-impl<S: TcpStream> embedded_io_async::Read for IoStream<S> {
+impl<S: ByteStream> embedded_io_async::Read for IoStream<S> {
 	async fn read(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
 		self.0
 			.read(buf)
@@ -213,7 +213,7 @@ impl<S: TcpStream> embedded_io_async::Read for IoStream<S> {
 	}
 }
 
-impl<S: TcpStream> embedded_io_async::Write for IoStream<S> {
+impl<S: ByteStream> embedded_io_async::Write for IoStream<S> {
 	async fn write(&mut self, buf: &[u8]) -> Result<usize, Self::Error> {
 		self.0
 			.write(buf)

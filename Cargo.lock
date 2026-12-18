@@ -558,6 +558,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "beet_av"
+version = "0.0.9"
+dependencies = [
+ "beet_core",
+ "concurrent-queue",
+]
+
+[[package]]
 name = "beet_core"
 version = "0.0.9"
 dependencies = [
@@ -797,6 +805,7 @@ name = "beet_vector"
 version = "0.0.9"
 dependencies = [
  "beet_action",
+ "beet_av",
  "beet_core",
  "beet_scene",
  "beet_ui",
