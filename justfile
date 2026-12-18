@@ -16,7 +16,8 @@
 # named by `--url`. Requires a `beet` built with the
 # scene-management + Command/ExchangeSequence capabilities (`just install-cli`).
 
-beet_dir := "/home/pete/me/beet"
+# beet, beside this repository as every clone lays them out
+beet_dir := justfile_directory() / ".." / "beet"
 # The nightly `just fmt` runs `rustfmt.toml` (synced from beet) under, never the
 # esp toolchain. Pinned to match `../beet` so both trees format identically; bump
 # the two together.
@@ -70,6 +71,8 @@ check-all:
 	#!/usr/bin/env bash
 	set -euo pipefail
 	. ./esp-env.sh
+	# a check joins no network, so without a `.env` it builds with the example's placeholders
+	if [ ! -f .env ]; then set -a; . ./.env.example; set +a; fi
 	gate() {
 		echo "cargo $*"
 		log=$(cargo "$@" 2>&1) || { echo "$log"; exit 1; }
@@ -95,3 +98,7 @@ check-all:
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features --features led,alvik,router
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features
 	echo "PASS check-all"
+
+# The full suite without a board, as beet's `test-all` is its own, run each
+# night on main. The on-device `test` needs an ESP32-S3 attached.
+test-all: check-all

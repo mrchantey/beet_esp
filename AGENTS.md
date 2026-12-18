@@ -114,6 +114,8 @@ Target, runner and `build-std` are configured in `.cargo/config.toml`.
 
 Format with `just fmt` (`just fmt --check` to verify), never bare `cargo fmt`. Unlike beet's recipe it passes `-p`, not `--all`, formatting only this crate and `macros`: `--all` would also reach `../beet`.
 
+`just test-all` builds every target without a board and fails on any warning (`check-all`), the suite run on main each night. `just test` runs the on-device suite with a board attached.
+
 **`cargo run` does not exit.** The probe-rs runner flashes and then attaches an
 RTT/`defmt` monitor that streams output indefinitely, it never returns on its
 own. When running non-interactively (e.g. from an agent), always wrap it in a
