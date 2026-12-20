@@ -1,9 +1,13 @@
-# The hosts the proxy box tunnels to, the acceptance page's and no others,
-# each declared by name: what the page fetched on its first run, read on
-# 2026-12-19. Written to the box by `beet board/secrets/box/execute`; every
-# other host is refused 403 and logged.
+# The hosts the proxy box tunnels to and no others, each declared by name:
+# what the acceptance page fetched on its first run, read on 2026-12-19, and
+# what the kiosk's GeckoView fetched on the frame, read on 2026-12-21. Written
+# to the box by `beet board/secrets/box/execute`; every other host is refused
+# 403 and logged.
 
 # the page's own origin
 beetmania.beet.org
 # a blog post's author avatar, Bluesky's image CDN
 cdn.bsky.app
+# Mozilla's Remote Settings, which the kiosk's GeckoView polls for certificate
+# revocations, intermediates and security blocklists
+firefox.settings.services.mozilla.com
