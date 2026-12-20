@@ -11,3 +11,7 @@ cdn.bsky.app
 # Mozilla's Remote Settings, which the kiosk's GeckoView polls for certificate
 # revocations, intermediates and security blocklists
 firefox.settings.services.mozilla.com
+# Remote Settings' attachments, among them CRLite's revocation filters
+firefox-settings-attachments.cdn.mozilla.net
+# the certificate chain Remote Settings' signatures are checked against
+content-signature-2.cdn.mozilla.net
