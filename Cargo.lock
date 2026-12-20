@@ -600,6 +600,7 @@ dependencies = [
  "itertools 0.14.0",
  "js-sys",
  "libc",
+ "libm",
  "linkme",
  "notify",
  "pathdiff",
