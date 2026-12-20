@@ -12,9 +12,10 @@
 //! redial policy and disconnect reactions are upstream concerns (eg
 //! [`PersistentSocket`] + `ResetOnDisconnect`), not this transport's.
 //!
-//! A `wss://` url (the `secure` feature) wraps the `TcpSocket` in the
-//! pinned-cert TLS session from [`tls_client`](super::tls_client); the
-//! handshake + frame pump are generic over the transport.
+//! A `wss://` url (the `secure` feature) wraps the `TcpSocket` in a TLS
+//! session from [`tls_client`](super::tls_client), pinned to the key the
+//! connect's [`PeerTrust`] names; the handshake + frame pump are generic over
+//! the transport.
 
 use crate::esp32_utils::async_bridge::AsyncBridge;
 use crate::esp32_utils::async_bridge::Reply;
@@ -62,11 +63,11 @@ struct ConnectJob {
 	host: String,
 	/// TCP port to connect to.
 	port: u16,
-	/// Whether to wrap the transport in the pinned-cert TLS session (`wss://`).
-	/// Only a `secure` build carries it: without one a `wss://` url is refused
-	/// before it is queued.
+	/// The key a `wss://` peer is pinned to, wrapping the transport in a TLS
+	/// session. Only a `secure` build carries it: without one a `wss://` url is
+	/// refused before it is queued.
 	#[cfg(feature = "secure")]
-	secure: bool,
+	pin: Option<PublicKeyPin>,
 	inbound: InboundSender,
 	outbound: Arc<OutboundChannel>,
 }
@@ -86,10 +87,18 @@ static CONNECT_BRIDGE: AsyncBridge<ConnectJob, Result<()>, 2> =
 /// `Socket::connect` flows through here.
 pub(crate) fn esp_connect(
 	url: Url,
+	trust: PeerTrust,
 ) -> MaybeSendBoxedFuture<'static, Result<Socket>> {
 	Box::pin(async move {
 		let url = resolve_url(url)?;
 		let secure = url.scheme().is_secure();
+		#[cfg(feature = "secure")]
+		let pin = match secure {
+			true => Some(super::tls_client::pin_of(trust)?),
+			false => None,
+		};
+		#[cfg(not(feature = "secure"))]
+		let _ = trust;
 		let authority = url
 			.authority()
 			.ok_or_else(|| bevyhow!("socket url has no authority: {url}"))?
@@ -112,7 +121,7 @@ pub(crate) fn esp_connect(
 			host,
 			port,
 			#[cfg(feature = "secure")]
-			secure,
+			pin,
 			inbound: inbound_send,
 			outbound: outbound.clone(),
 		};
@@ -227,12 +236,16 @@ async fn handle_connection(
 	info!("tcp connected to `{}`", job.authority.as_str());
 
 	#[cfg(feature = "secure")]
-	if job.secure {
+	if let Some(pin) = job.pin.clone() {
 		let mut read_buf = super::tls_client::read_buf();
 		let mut write_buf = super::tls_client::write_buf();
-		let mut tls =
-			super::tls_client::connect(socket, &mut read_buf, &mut write_buf)
-				.await?;
+		let mut tls = super::tls_client::connect(
+			socket,
+			pin,
+			&mut read_buf,
+			&mut write_buf,
+		)
+		.await?;
 		info!("tls session opened with `{}`", job.authority.as_str());
 		return run_socket(&mut tls, job, reply).await;
 	}

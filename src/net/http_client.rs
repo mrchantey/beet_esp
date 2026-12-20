@@ -33,17 +33,18 @@ struct ClientJob {
 	host: String,
 	/// TCP port to connect to.
 	port: u16,
-	/// Whether to wrap the transport in the pinned-cert TLS session (`https://`).
-	/// Only a `secure` build carries it: without one an `https://` request is
-	/// refused before it is queued.
+	/// The key an `https://` peer is pinned to, wrapping the transport in a
+	/// TLS session. Only a `secure` build carries it: without one an
+	/// `https://` request is refused before it is queued.
 	#[cfg(feature = "secure")]
-	secure: bool,
+	pin: Option<PublicKeyPin>,
 	/// The full HTTP/1.1 request, ready to write to the socket.
 	bytes: Vec<u8>,
 }
 
 /// beet's transport hook (see [`Request::set_http_client`]): encode the [`Request`], queue
-/// it for [`client_driver`], and await the [`Response`].
+/// it for [`client_driver`], and await the [`Response`]. An `https://` request
+/// is pinned to the key its [`PeerTrust`] names (see [`tls_client`](super::tls_client)).
 ///
 /// Installed once by [`start_wifi`](super::start_wifi); thereafter any
 /// `Request::send` on an `http://` URL flows through here.
@@ -63,6 +64,11 @@ pub(crate) fn esp_send(
 		}
 		let (host, port) =
 			split_authority(&authority, if secure { 443 } else { 80 });
+		#[cfg(feature = "secure")]
+		let pin = match secure {
+			true => Some(super::tls_client::pin_of(request.trust.clone())?),
+			false => None,
+		};
 
 		// Collect any streamed body into memory so the wire encoder (which only
 		// serialises `Body::Bytes`) can handle it, then encode to HTTP/1.1.
@@ -75,7 +81,7 @@ pub(crate) fn esp_send(
 			host,
 			port,
 			#[cfg(feature = "secure")]
-			secure,
+			pin,
 			bytes,
 		};
 		// Outer `Err` is a full queue (no reply will arrive); the inner
@@ -164,12 +170,16 @@ async fn exchange_on(
 	})?;
 
 	#[cfg(feature = "secure")]
-	if job.secure {
+	if let Some(pin) = job.pin {
 		let mut read_buf = super::tls_client::read_buf();
 		let mut write_buf = super::tls_client::write_buf();
-		let mut tls =
-			super::tls_client::connect(socket, &mut read_buf, &mut write_buf)
-				.await?;
+		let mut tls = super::tls_client::connect(
+			socket,
+			pin,
+			&mut read_buf,
+			&mut write_buf,
+		)
+		.await?;
 		return send_request(&mut tls, &job.bytes).await;
 	}
 	send_request(&mut socket, &job.bytes).await

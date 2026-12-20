@@ -81,12 +81,16 @@ impl Plugin for PerceiveActBodyPlugin {
 /// `url` defaults to the `BEET_SOCKET_SERVER` build env (the same default the
 /// esp [`Socket`] transport falls back to), so a scene may omit it on a
 /// firmware built with that env set. A bare `host:port` is prefixed as `ws://`;
-/// a `wss://` url needs the `secure` build.
+/// a `wss://` url needs the `secure` build, and the agent holding the `key` it
+/// is pinned to.
 #[template]
 pub fn AgentSocket(
 	/// The agent's socket url, eg `wss://192.168.86.221:8338`; defaults to the
 	/// `BEET_SOCKET_SERVER` build env.
 	url: Option<String>,
+	/// The key a `wss://` agent holds; defaults on a `secure` build to beet's
+	/// dev cert key (`tls_client::dev_cert_key`).
+	key: Option<PublicKeyPin>,
 ) -> impl Bundle {
 	let url = url
 		.or_else(|| option_env!("BEET_SOCKET_SERVER").map(String::from))
@@ -95,9 +99,12 @@ pub fn AgentSocket(
 			true => url,
 			false => alloc::format!("ws://{url}"),
 		});
+	#[cfg(feature = "secure")]
+	let key = key.or_else(|| Some(crate::net::tls_client::dev_cert_key()));
+	let trust = key.map(PeerTrust::PinnedKey).unwrap_or_default();
 	rsx! {
 		<span {(
-			PersistentSocket::new(url),
+			PersistentSocket::new(url).with_trust(trust),
 			ResetOnDisconnect,
 			ExchangeSocket::json(),
 			Router::with_defaults(),
@@ -176,7 +183,7 @@ async fn DriveForDurationAction(
 		// no robot up: nothing will move, so nothing to settle
 		None => SettleTime::NONE,
 	};
-	Response::ok_json(&settle).unwrap_or_else(|_| Response::ok())
+	Response::with_json(&settle).unwrap_or_else(|_| Response::ok())
 }
 
 /// Marks the robot as mid-step; [`expire_drive_step`] counts it down and stops the

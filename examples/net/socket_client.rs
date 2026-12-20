@@ -8,6 +8,9 @@
 //!
 //! Start the host echo server first (`beet socket-server`), then:
 //! `cargo run --release --no-default-features --features wifi,action,sockets --example socket_client`
+//!
+//! A `wss://` server, ie `beet socket-server` with its dev cert, adds the
+//! `secure` feature, pinning the server to that cert's key.
 
 #![no_std]
 #![no_main]
@@ -40,10 +43,19 @@ fn connect_socket(mut commands: Commands) {
 	};
 	info!("connecting websocket to `{}`", server);
 	commands.spawn((
-		Socket::insert_on_connect(server),
+		Socket::insert_on_connect_with_trust(server, trust()),
 		OnSpawn::observe(on_ready),
 		OnSpawn::observe(on_recv),
 	));
+}
+
+/// A `wss://` server is pinned to beet's dev cert key, which a `secure`
+/// build embeds; a `ws://` one carries no certificate.
+fn trust() -> PeerTrust {
+	#[cfg(feature = "secure")]
+	return PeerTrust::PinnedKey(beet_esp::net::tls_client::dev_cert_key());
+	#[cfg(not(feature = "secure"))]
+	return PeerTrust::PublicRoots;
 }
 
 /// On connect, greet the server.

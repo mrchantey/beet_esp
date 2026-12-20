@@ -101,24 +101,29 @@ fn embed_default_scene() {
 	println!("cargo:rustc-env=BEET_DEFAULT_SCENE_FILE={path}");
 }
 
-// The `secure` feature pins beet's dev public key: the firmware trusts any cert
-// carrying this key, checked by a CertificateVerify against it (see
-// `net::tls_client`). Read `cert.pem` from `BEET_TLS_DIR` (default: the sibling
-// beet workspace's `target/tls`, where beet's `DevCert` caches it), decode the
-// PEM to DER, extract the uncompressed P-256 SPKI point, and emit it to OUT_DIR
-// for `include_bytes!`. `rerun-if-changed` on the cert re-pins on the next build
-// if the key ever changes (eg `target/tls` wiped); a re-issue for new names
-// keeps the key, so the pin survives without a rebuild.
+// The `secure` feature embeds beet's dev cert key, the key a `wss://`/`https://`
+// peer is pinned to by default (`net::tls_client::dev_cert_key`). Read
+// `cert.pem` from `BEET_TLS_DIR` (default: `~/.config/beet/cache/tls`, where
+// beet's `DevCert::dir` caches it per user), decode the PEM to DER, and
+// emit its P-256 SubjectPublicKeyInfo to OUT_DIR for `include_bytes!`, which
+// the firmware hashes into a `PublicKeyPin`. `rerun-if-changed` on the cert
+// re-pins on the next build if the key ever changes (eg the cache wiped); a
+// re-issue for new names keeps the key, so the pin survives without a rebuild.
 fn embed_dev_cert() {
 	if std::env::var_os("CARGO_FEATURE_SECURE").is_none() {
 		return;
 	}
 	println!("cargo:rerun-if-env-changed=BEET_TLS_DIR");
+	println!("cargo:rerun-if-env-changed=XDG_CONFIG_HOME");
+	// `fs_ext::config_dir`'s resolution, which `DevCert::dir` builds on
 	let dir = std::env::var("BEET_TLS_DIR").unwrap_or_else(|_| {
-		format!(
-			"{}/../beet/target/tls",
-			std::env::var("CARGO_MANIFEST_DIR").unwrap()
-		)
+		let config = std::env::var("XDG_CONFIG_HOME")
+			.ok()
+			.filter(|dir| !dir.is_empty())
+			.unwrap_or_else(|| {
+				format!("{}/.config", std::env::var("HOME").unwrap())
+			});
+		format!("{config}/beet/cache/tls")
 	});
 	let cert_path = format!("{dir}/cert.pem");
 	println!("cargo:rerun-if-changed={cert_path}");
@@ -130,27 +135,31 @@ fn embed_dev_cert() {
         )
     });
 	let der = pem_to_der(&pem);
-	// The uncompressed P-256 point rides a fixed SPKI suffix: BIT STRING (0x03),
-	// len 0x42, no unused bits (0x00), then the point (0x04 + 64 bytes X||Y).
-	// Scanning for it avoids an ASN.1 parser; requiring exactly one occurrence
-	// catches a non-P-256 or otherwise unexpected certificate at build time.
-	let marker = [0x03u8, 0x42, 0x00, 0x04];
+	// A P-256 SubjectPublicKeyInfo is a fixed prefix (`tls_client`'s
+	// `P256_SPKI_PREFIX`) then the uncompressed point. Scanning for it avoids an
+	// ASN.1 parser; requiring exactly one occurrence catches a non-P-256 or
+	// otherwise unexpected certificate at build time.
+	let prefix = [
+		0x30u8, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d,
+		0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07,
+		0x03, 0x42, 0x00,
+	];
 	let hits = der
-		.windows(marker.len())
+		.windows(prefix.len())
 		.enumerate()
-		.filter(|(_, window)| *window == marker)
+		.filter(|(_, window)| *window == prefix)
 		.map(|(index, _)| index)
 		.collect::<Vec<_>>();
 	let [hit] = hits[..] else {
 		panic!(
 			"secure: expected exactly one P-256 public key in `{cert_path}`, found {} \
-             (beet's dev cert is ECDSA P-256; real certs are not supported yet)",
+             (beet's dev cert is ECDSA P-256)",
 			hits.len()
 		);
 	};
-	let point = &der[hit + 3..hit + 3 + 65];
+	let spki = &der[hit..hit + prefix.len() + 65];
 	let out_dir = std::env::var("OUT_DIR").unwrap();
-	std::fs::write(format!("{out_dir}/dev_cert_pubkey.sec1"), point).unwrap();
+	std::fs::write(format!("{out_dir}/dev_cert_spki.der"), spki).unwrap();
 }
 
 // Decode the first PEM certificate block to DER.

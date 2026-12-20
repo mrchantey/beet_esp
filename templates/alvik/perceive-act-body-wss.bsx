@@ -4,8 +4,9 @@
      should be encrypted on the LAN; the plain-ws default is otherwise simpler and
      cannot be affected by the host's dev cert at all.
 
-     The wss url matches the agent's Tls socket server; the `secure` firmware feature
-     pins beet's dev public key at build time (see build.rs `embed_dev_cert`), so the
+     The wss url matches the agent's Tls socket server; `AgentSocket` pins it to beet's
+     dev cert key, which the `secure` firmware embeds at build time (see build.rs
+     `embed_dev_cert`), or to the `key` it is given. The key outlives the cert, so the
      host re-issuing its cert for a new address (a LAN move) still connects without a
      reflash. It is not the baked default, so flash a `secure` firmware and push it:
      `beet load templates/alvik/perceive-act-body-wss.bsx`. Set `url` to the agent's
