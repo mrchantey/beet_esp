@@ -322,14 +322,23 @@ fn station_config(secrets: &BoardSecrets) -> Result<StationConfig> {
 }
 
 /// Keep the station associated, reconnecting on drop-out, the same shape as the
-/// stock `wifi-client`/`wifi-server` examples.
+/// stock `wifi-client`/`wifi-server` examples. Logs never name the network or
+/// its access point's address, so a board's log identifies neither.
 async fn connection_loop(mut controller: WifiController<'static>) {
 	loop {
 		match controller.connect_async().await {
 			Ok(info) => {
-				info!("Wi-Fi connected: {:?}", info);
-				let reason = controller.wait_for_disconnect_async().await;
-				warn!("Wi-Fi disconnected: {:?}", reason);
+				info!(
+					"Wi-Fi connected: channel {}, {:?}",
+					info.channel, info.authmode
+				);
+				match controller.wait_for_disconnect_async().await {
+					Ok(info) => warn!(
+						"Wi-Fi disconnected: {:?}, rssi {}",
+						info.reason, info.rssi
+					),
+					Err(err) => warn!("Wi-Fi disconnected: {err:?}"),
+				}
 			}
 			Err(e) => {
 				warn!("connect_async failed: {:?}; retrying in 3s", e);

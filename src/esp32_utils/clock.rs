@@ -66,13 +66,16 @@ static SYNCED: AtomicBool = AtomicBool::new(false);
 static LAST_SYNC: Mutex<Cell<Option<Upstream>>> = Mutex::new(Cell::new(None));
 
 /// What the board's clock last synced from, served as its SNTP reference.
+/// The server's half is kept only where the board serves SNTP.
 #[derive(Clone, Copy)]
 struct Upstream {
 	/// Unix time, in milliseconds, of the sync.
 	unix_millis: u64,
 	/// The upstream server's stratum.
+	#[cfg(any(feature = "access_point", test))]
 	stratum: u8,
 	/// The upstream server's IPv4 address, an SNTP reference id.
+	#[cfg(any(feature = "access_point", test))]
 	addr: [u8; 4],
 }
 
@@ -263,11 +266,15 @@ async fn sync_once(
 		.ok_or("SNTP timestamp before the Unix epoch")?;
 	// fraction is a 2^32 fixed-point fraction of a second.
 	let millis = unix_secs * 1000 + (frac * 1000 >> 32);
-	let IpAddress::Ipv4(addr) = addr;
 	Ok(Upstream {
 		unix_millis: millis,
+		#[cfg(any(feature = "access_point", test))]
 		stratum: response[1],
-		addr: addr.octets(),
+		#[cfg(any(feature = "access_point", test))]
+		addr: {
+			let IpAddress::Ipv4(addr) = addr;
+			addr.octets()
+		},
 	})
 }
 

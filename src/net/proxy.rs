@@ -8,16 +8,17 @@
 //! listener takes the access point's [`AccessPointStack`], the dialer the
 //! station's [`Stack`], and nothing else joins them, so a client of the access
 //! point reaches the station's network through an authenticated CONNECT
-//! alone. Every tunnel ends in one `proxy tunnel` log line over RTT, the
-//! board's audit of what was fetched.
-//!
-//! [`BoardSecrets`]: crate::esp32_utils::flash_secrets::BoardSecrets
+//! alone, and only to the hosts the board's
+//! [`ALLOWED_HOSTS`](EspProxyPlugin::ALLOWED_HOSTS) names. Every tunnel ends
+//! in one `proxy tunnel` log line over RTT, the board's audit of what was
+//! fetched and what was refused.
 
 use super::AccessPointStack;
 use super::tcp::EmbassyTcpDialer;
 use super::tcp::EmbassyTcpListener;
 use super::tcp::TcpBuffers;
 use crate::esp32_utils::async_bridge::spawn_driver;
+use crate::esp32_utils::flash_secrets::BoardSecrets;
 use alloc::sync::Arc;
 use beet::prelude::*;
 use core::net::Ipv4Addr;
@@ -32,6 +33,34 @@ use embassy_sync::signal::Signal;
 /// `(ProxyServer, ProxyCredentialRef, CallOnReady)` entity serves on the
 /// access point. Add after a [`WifiPlugin`](super::WifiPlugin) serving one.
 pub struct EspProxyPlugin;
+
+impl EspProxyPlugin {
+	/// The board setting naming the hosts the proxy tunnels to, a comma
+	/// separated list of [`HostPattern`], ie `example.org,*.example.com`.
+	pub const ALLOWED_HOSTS: &'static str = "ALLOWED_HOSTS";
+
+	/// The board's [`ALLOWED_HOSTS`](Self::ALLOWED_HOSTS) as the proxy's
+	/// decider, on port `443` alone.
+	///
+	/// ## Errors
+	///
+	/// Errors when the setting is absent, names no host or holds a malformed
+	/// pattern, so a box never serves a list it misread.
+	pub fn allowed_hosts(secrets: &BoardSecrets) -> Result<AllowedHosts> {
+		let hosts = secrets
+			.read_now(Self::ALLOWED_HOSTS)?
+			.expose()
+			.split(',')
+			.map(str::trim)
+			.filter(|host| !host.is_empty())
+			.map(HostPattern::parse)
+			.collect::<Result<Vec<_>>>()?;
+		if hosts.is_empty() {
+			bevybail!("the board's `{}` names no host", Self::ALLOWED_HOSTS);
+		}
+		AllowedHosts::new(hosts).xok()
+	}
+}
 
 impl Plugin for EspProxyPlugin {
 	fn build(&self, app: &mut App) {

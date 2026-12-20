@@ -14,8 +14,12 @@
 # board's labels per role:
 #
 #   station     WIFI_SSID, WIFI_PASSWORD (the home network)
-#   box         the station's, AP_SSID, AP_PASSWORD, and PROXY_CREDENTIAL, the
-#               hex of SHA-256(kiosk:proxy:BOX_PROXY_PASSWORD)
+#   box         the station's, AP_SSID, AP_PASSWORD, PROXY_CREDENTIAL, the
+#               hex of SHA-256(kiosk:proxy:BOX_PROXY_PASSWORD), and
+#               ALLOWED_HOSTS, the hosts the proxy tunnels to, from the tracked
+#               config/box.hosts, never a secret
+#   box-test    the box's, its ALLOWED_HOSTS from config/box-test.hosts, the
+#               hosts box-client's on-device tests reach
 #   box-client  WIFI_SSID, WIFI_PASSWORD (the box's network), PROXY_USERNAME,
 #               PROXY_PASSWORD
 #
@@ -66,6 +70,18 @@ secrets_partition() {
 	awk -F, '$1 ~ /^secrets *$/ { gsub(/ /, ""); print $4, $5 }' partitions.csv
 }
 
+# the host patterns of hosts file $1, one per line, `#` comments and blank
+# lines skipped, joined by commas; the box refuses a malformed one at boot
+hosts_list() {
+	local file=$1
+	[[ -f $file ]] || die "no hosts file \`$file\`"
+	local hosts
+	hosts=$(sed -E 's/#.*//; s/[[:space:]]+//g; /^$/d' "$file" | paste -sd, -)
+	[[ -n $hosts ]] || die "\`$file\` names no host"
+	[[ $hosts =~ ^[a-z0-9.*_:,-]+$ ]] || die "\`$file\` holds a character no host pattern has: lowercase names, IP literals and a leading \`*.\`"
+	printf '%s' "$hosts"
+}
+
 # the role's labels as a JSON object on stdout, read from the environment;
 # each value is exported to jq rather than passed as an argument, so none
 # shows in a process listing. Run in a command substitution, so no export
@@ -79,17 +95,21 @@ role_body() {
 		export WIFI_SSID WIFI_PASSWORD
 		jq -cn '{WIFI_SSID: env.WIFI_SSID, WIFI_PASSWORD: env.WIFI_PASSWORD}'
 		;;
-	box)
+	box | box-test)
+		local hosts_file=config/box.hosts
+		[[ $1 == box-test ]] && hosts_file=config/box-test.hosts
+		ALLOWED_HOSTS=$(hosts_list "$hosts_file")
 		WIFI_SSID=$(record WIFI_SSID)
 		WIFI_PASSWORD=$(record WIFI_PASSWORD)
 		AP_SSID=$(record BOX_AP_SSID)
 		AP_PASSWORD=$(record BOX_AP_PASSWORD)
 		password=$(record BOX_PROXY_PASSWORD)
 		PROXY_CREDENTIAL=$(printf '%s' "$PROXY_USERNAME:$PROXY_REALM:$password" | sha256sum | cut -d' ' -f1)
-		export WIFI_SSID WIFI_PASSWORD AP_SSID AP_PASSWORD PROXY_CREDENTIAL
+		export WIFI_SSID WIFI_PASSWORD AP_SSID AP_PASSWORD PROXY_CREDENTIAL ALLOWED_HOSTS
 		jq -cn '{WIFI_SSID: env.WIFI_SSID, WIFI_PASSWORD: env.WIFI_PASSWORD,
 			AP_SSID: env.AP_SSID, AP_PASSWORD: env.AP_PASSWORD,
-			PROXY_CREDENTIAL: env.PROXY_CREDENTIAL}'
+			PROXY_CREDENTIAL: env.PROXY_CREDENTIAL,
+			ALLOWED_HOSTS: env.ALLOWED_HOSTS}'
 		;;
 	box-client)
 		WIFI_SSID=$(record BOX_AP_SSID)
@@ -99,7 +119,7 @@ role_body() {
 		jq -cn '{WIFI_SSID: env.WIFI_SSID, WIFI_PASSWORD: env.WIFI_PASSWORD,
 			PROXY_USERNAME: env.PROXY_USERNAME, PROXY_PASSWORD: env.PROXY_PASSWORD}'
 		;;
-	*) die "unknown role \`$1\`: station, box or box-client" ;;
+	*) die "unknown role \`$1\`: station, box, box-test or box-client" ;;
 	esac
 }
 
@@ -127,6 +147,8 @@ secrets() {
 	[[ -n $offset ]] || die "partitions.csv has no \`secrets\` partition"
 	require_probe
 	echo "role \`$role\`: $(jq -r 'keys | join(", ")' <<<"$body")"
+	# the one label that is no secret, printed for review
+	jq -r 'select(.ALLOWED_HOSTS) | "allowed hosts: \(.ALLOWED_HOSTS)"' <<<"$body"
 	echo "into the \`secrets\` partition at $offset ($((size)) bytes) of $(probe_name)"
 	if [[ $execute != --execute ]]; then
 		echo "dry run: run the verb's \`execute\` form to write it"
@@ -153,16 +175,13 @@ redact() {
 	sed -uE 's#/dev/serial/by-id/[^ '"'"']*#<port>#g; s/([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}/<mac>/g'
 }
 
-# the USB serial device of the board the probe names, found by its serial
-# number and never printed
+# the USB serial device of the board the probe names, found by its whole
+# serial number, a MAC address whose colons a suffix match must keep, and
+# never printed
 serial_port() {
-	local serial
-	if [[ -n ${PROBE_RS_PROBE:-} ]]; then
-		serial=${PROBE_RS_PROBE##*:}
-	else
-		serial=$(probe-rs list 2>/dev/null | grep -oE '303a:1001:[^ ]+' | head -1)
-		serial=${serial##*:}
-	fi
+	local probe=${PROBE_RS_PROBE:-}
+	[[ -n $probe ]] || probe=$(probe-rs list 2>/dev/null | grep -oE '303a:1001:[^ ]+' | head -1)
+	local serial=${probe#*:*:}
 	local port
 	port=$(find /dev/serial/by-id -name "*${serial}*" -print -quit 2>/dev/null)
 	[[ -n $port ]] || die "no serial device for $(probe_name)"

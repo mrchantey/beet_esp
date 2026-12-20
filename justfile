@@ -79,7 +79,9 @@ check-all:
 		if grep -qE '^(warning|error)' <<<"$log"; then echo "$log"; exit 1; fi
 	}
 	gate test -p beet_esp --lib --no-run
+	gate test -p beet_esp --lib --no-run --features box_client
 	gate build
+	gate build --features proxy --bin proxy-box
 	gate build --no-default-features --features device,alvik,router,wifi,quickjs
 	gate build --no-default-features --features device,led --example blinky --example led_scan
 	gate build --no-default-features --features wifi,action --example http_client --example http_server

@@ -1,0 +1,8 @@
+# The hosts the proxy box allows while box-client's on-device tests run
+# (`src/net/box_client.rs`), written by `beet board/secrets/box-test/execute`.
+# IANA's example domains, so no test reaches a host anyone depends on.
+
+# a host declared by name: the tests fetch it over TLS
+example.com
+# a subdomain rule: www.example.org is admitted, the bare example.org refused
+*.example.org

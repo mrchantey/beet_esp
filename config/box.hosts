@@ -1,0 +1,9 @@
+# The hosts the proxy box tunnels to, the acceptance page's and no others,
+# each declared by name: what the page fetched on its first run, read on
+# 2026-12-19. Written to the box by `beet board/secrets/box/execute`; every
+# other host is refused 403 and logged.
+
+# the page's own origin
+beetmania.beet.org
+# a blog post's author avatar, Bluesky's image CDN
+cdn.bsky.app

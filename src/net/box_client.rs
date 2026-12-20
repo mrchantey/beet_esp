@@ -5,9 +5,15 @@
 //! the box's SNTP; the tests then check that the box hands out an address and
 //! no route, that the client's clock follows the box's, that an HTTPS page
 //! arrives through the proxy with the credential, that the proxy refuses
-//! without it, and that no other way off the network exists.
+//! without it, that it tunnels only to the hosts the box allows, and that no
+//! other way off the network exists.
+//!
+//! The box runs with the tests' hosts, `config/box-test.hosts`, which the
+//! hosts below must match: [`PUBLIC_HOST`] by name and [`WILDCARD_DOMAIN`]
+//! by a `*.` rule.
 //!
 //! ```sh
+//! beet board/secrets/box-test/execute      # on the box: the tests' hosts
 //! beet board/secrets/box-client/execute    # this board joins the box
 //! cargo test -p beet_esp --lib --features box_client
 //! ```
@@ -53,8 +59,14 @@ impl Plugin for BoxClientPlugin {
 /// The box's address, as [`AccessPoint::default`](super::AccessPoint) serves it.
 const BOX_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 4, 1);
 const BOX_ADDRESS_LITERAL: &str = "192.168.4.1";
-/// A public HTTPS host the tunnel fetches from.
+/// A public HTTPS host the box allows by name, which the tunnel fetches from.
 const PUBLIC_HOST: &str = "example.com";
+/// A public domain the box allows every name below by a `*.` rule, but not
+/// itself, and a name below it.
+const WILDCARD_DOMAIN: &str = "example.org";
+const BELOW_WILDCARD: &str = "www.example.org";
+/// A public HTTPS host the box allows by no rule.
+const UNDECLARED_HOST: &str = "example.net";
 /// A public address, dialed directly to prove there is no route to it.
 const PUBLIC_ADDRESS: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
 /// The build date the clock must pass once synced: earlier is the boot
@@ -289,6 +301,39 @@ async fn refuses_a_port_but_443() {
 	.unwrap_err()
 	.to_string()
 	.xpect_contains("CONNECT example.com:80: 403");
+}
+
+/// Open a tunnel to `host`'s port 443 through the proxy with the credential,
+/// closing it at once.
+async fn tunnel_to(host: &'static str) -> Result {
+	on_embassy(move |network| async move {
+		proxy_dialer(network, network.password.clone())
+			.dial(host, 443)
+			.await
+			.map(|_| ())
+	})
+	.await
+}
+
+#[beet::test(timeout_ms = 180_000)]
+async fn refuses_an_undeclared_host() {
+	tunnel_to(UNDECLARED_HOST)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("CONNECT example.net:443: 403");
+}
+
+#[beet::test(timeout_ms = 180_000)]
+async fn admits_below_a_wildcard() { tunnel_to(BELOW_WILDCARD).await.unwrap(); }
+
+#[beet::test(timeout_ms = 180_000)]
+async fn refuses_a_wildcard_parent() {
+	tunnel_to(WILDCARD_DOMAIN)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("CONNECT example.org:443: 403");
 }
 
 #[beet::test(timeout_ms = 180_000)]

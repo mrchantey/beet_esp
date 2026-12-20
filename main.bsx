@@ -36,9 +36,15 @@ Two kinds of verb:
     plugged in, name one with `PROBE_RS_PROBE=<VID:PID:serial>`.
 
         beet board/secrets/station            # the home network, any station firmware
-        beet board/secrets/box                # the proxy box: uplink, access point, proxy credential
+        beet board/secrets/box                # the proxy box: uplink, access point, proxy credential, hosts
+        beet board/secrets/box-test           # the box with the on-device tests' hosts in place of the page's
         beet board/secrets/box-client         # a board on the box's network, ie the test client
         beet board/secrets/box/execute        # ..and write it
+
+    The box's hosts are no secret: the proxy tunnels to those
+    `config/box.hosts` names, one pattern per line, `*.` admitting every name
+    below a domain but not the domain, and refuses every other. Changing them
+    is a write of the box's settings, never a rebuild.
 
   - the proxy box (box/*): build, flash and watch `src/bin/proxy-box.rs`, whose
     RTT log is the audit of every tunnel. `box/flash` prints its plan, its
@@ -94,6 +100,12 @@ forwards the rest to the device route it fires.
 	</Route>
 	<Route path="board/secrets/box/execute" {ExchangeSequence}>
 		<Command exe="scripts/board.sh" args=["secrets", "box", "--execute"] {OutcomeOverload}/>
+	</Route>
+	<Route path="board/secrets/box-test" {ExchangeSequence}>
+		<Command exe="scripts/board.sh" args=["secrets", "box-test"] {OutcomeOverload}/>
+	</Route>
+	<Route path="board/secrets/box-test/execute" {ExchangeSequence}>
+		<Command exe="scripts/board.sh" args=["secrets", "box-test", "--execute"] {OutcomeOverload}/>
 	</Route>
 	<Route path="board/secrets/box-client" {ExchangeSequence}>
 		<Command exe="scripts/board.sh" args=["secrets", "box-client"] {OutcomeOverload}/>
