@@ -1,0 +1,29 @@
+<!-- Alvik servo: both servos sweep through eight steps a second apart, B
+     mirroring A. Runs on push: `beet load examples/alvik/servo.bsx`. -->
+<RequireCfg cfg="feature:beet_esp/alvik"/>
+<Repeat {RunOnReady}><Sequence>
+	<SetServo servo=A degrees=0.0/>
+	<SetServo servo=B degrees=180.0/>
+	<EndInDuration duration="1s"/>
+	<SetServo servo=A degrees=45.0/>
+	<SetServo servo=B degrees=135.0/>
+	<EndInDuration duration="1s"/>
+	<SetServo servo=A degrees=90.0/>
+	<SetServo servo=B degrees=90.0/>
+	<EndInDuration duration="1s"/>
+	<SetServo servo=A degrees=135.0/>
+	<SetServo servo=B degrees=45.0/>
+	<EndInDuration duration="1s"/>
+	<SetServo servo=A degrees=180.0/>
+	<SetServo servo=B degrees=0.0/>
+	<EndInDuration duration="1s"/>
+	<SetServo servo=A degrees=135.0/>
+	<SetServo servo=B degrees=45.0/>
+	<EndInDuration duration="1s"/>
+	<SetServo servo=A degrees=90.0/>
+	<SetServo servo=B degrees=90.0/>
+	<EndInDuration duration="1s"/>
+	<SetServo servo=A degrees=45.0/>
+	<SetServo servo=B degrees=135.0/>
+	<EndInDuration duration="1s"/>
+</Sequence></Repeat>

@@ -13,6 +13,12 @@ use crate::alvik::types::Side;
 use crate::utils::led::LedColor;
 use beet::prelude::*;
 
+/// Queue the turn a [`Rotate`](crate::alvik::actions::Rotate) leaf requested.
+#[cfg(feature = "router")]
+pub fn send_rotate(ev: On<crate::alvik::actions::RotateRequested>) {
+	let _ = ALVIK_OUT.send(Command::Rotate(ev.event().0));
+}
+
 /// Queue a per-wheel speed/position command whenever a [`WheelTarget`] changes.
 pub fn flush_wheels(
 	query: Populated<(&Wheel, &WheelTarget), Changed<WheelTarget>>,

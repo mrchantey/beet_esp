@@ -1,0 +1,9 @@
+<!-- Alvik roomba: drive forward, spin away from a wall closer than 20cm, repeat
+     every 50ms. Push with `beet load examples/alvik/roomba.bsx`, run with `beet run roomba`. -->
+<RequireCfg cfg="feature:beet_esp/alvik"/>
+<RouteAction path="roomba">
+	<Repeat><Sequence>
+		<RoombaStep/>
+		<EndInDuration duration="50ms"/>
+	</Sequence></Repeat>
+</RouteAction>

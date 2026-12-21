@@ -4,6 +4,7 @@
 //! incoming status to the sensor components.
 
 use crate::alvik::types::Side;
+use crate::utils::led::LedColor;
 use beet::prelude::*;
 
 /// Marker for the Alvik robot root entity. Its wheels, servos and LEDs are
@@ -12,17 +13,21 @@ use beet::prelude::*;
 ///
 /// The firmware boots the robot as the *scene root* (the [`Alvik`](super::scenes::Alvik)
 /// element, with the `<Router>` slotted as its child), so a loaded behaviour's
-/// [`AgentQuery`](beet::prelude::AgentQuery) resolves its agent to this entity via
-/// root-ancestor fallback — no marker, no `ActionOf`, no resource needed.
-#[derive(Component, Default, Clone, Copy)]
+/// [`ActionOfQuery`](beet::prelude::ActionOfQuery) resolves the entity it acts on
+/// to this one by its tree root fallback: no marker, no `ActionOf`, no resource
+/// needed.
+#[derive(Component, Default, Clone, Copy, Reflect)]
+#[reflect(Component, Default)]
 pub struct AlvikRobot;
 
 /// Whether the bring-up handshake has completed and the link is live.
-#[derive(Component, Default, Clone, Copy, Debug)]
+#[derive(Component, Default, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
 pub struct Connected(pub bool);
 
 /// The carrier firmware version reported at bring-up.
-#[derive(Component, Default, Clone, Copy, Debug)]
+#[derive(Component, Default, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
 pub struct FirmwareVersion {
 	pub major: u8,
 	pub minor: u8,
@@ -30,11 +35,13 @@ pub struct FirmwareVersion {
 }
 
 /// The robot's current behavior code (`b` status).
-#[derive(Component, Default, Clone, Copy, Debug)]
+#[derive(Component, Default, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
 pub struct BehaviorCode(pub u8);
 
 /// Battery state of charge; `charging` is the sign of the wire value.
-#[derive(Component, Default, Clone, Copy, Debug)]
+#[derive(Component, Default, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
 pub struct BatterState {
 	pub percent: f32,
 	pub charging: bool,
@@ -43,21 +50,42 @@ pub struct BatterState {
 // --- wheels -----------------------------------------------------------------
 
 /// A wheel child entity, tagged with its side.
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Default, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
 pub struct Wheel {
 	pub side: Side,
 }
 
+/// Marks the left [`Wheel`], so a scene names it in a binding, ie
+/// `$entity:AlvikRobot/LeftWheel/WheelState.speed`.
+#[derive(Component, Default, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
+#[require(Wheel = Wheel { side: Side::Left })]
+pub struct LeftWheel;
+
+/// Marks the right [`Wheel`], as [`LeftWheel`] does the left.
+#[derive(Component, Default, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
+#[require(Wheel = Wheel { side: Side::Right })]
+pub struct RightWheel;
+
 /// Commanded wheel intent. Setting it (a change) queues the matching wire
 /// command in [`flush_wheels`](super::systems::flush_wheels).
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
 pub enum WheelTarget {
 	Speed(AngularVelocity),
 	Position(Angle),
 }
 
+/// Stopped, a speed of zero.
+impl Default for WheelTarget {
+	fn default() -> Self { Self::Speed(AngularVelocity::default()) }
+}
+
 /// Measured wheel state from the `j` (speed) and `w` (position) status.
-#[derive(Component, Default, Clone, Copy, Debug)]
+#[derive(Component, Default, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
 pub struct WheelState {
 	pub speed: AngularVelocity,
 	pub position: Angle,
@@ -72,17 +100,30 @@ pub struct WheelState {
 // --- servos -----------------------------------------------------------------
 
 /// Which servo header a [`Servo`] drives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
+#[reflect(Default)]
 pub enum ServoId {
+	#[default]
 	A,
 	B,
 }
 
 /// A servo child entity. `position` is clamped to 0..=180° on flush.
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
 pub struct Servo {
 	pub id: ServoId,
 	pub position: Angle,
+}
+
+/// Servo A centered, as the robot powers on.
+impl Default for Servo {
+	fn default() -> Self {
+		Self {
+			id: ServoId::A,
+			position: Angle::from_degrees(90.0),
+		}
+	}
 }
 
 impl Servo {
@@ -98,23 +139,28 @@ impl Servo {
 /// written over UART. Pair it with a [`LedColor`](crate::utils::led::LedColor); the
 /// colour is thresholded per channel into the aggregated LED byte by
 /// [`flush_alvik_leds`](super::systems::flush_alvik_leds).
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Default, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
+#[require(LedColor)]
 pub struct AlvikLed {
 	pub side: Side,
 }
 
 /// The illuminator LED on the robot root.
-#[derive(Component, Default, Clone, Copy, Debug)]
+#[derive(Component, Default, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
 pub struct Illuminator(pub bool);
 
 /// The built-in LED on the robot root.
-#[derive(Component, Default, Clone, Copy, Debug)]
+#[derive(Component, Default, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
 pub struct BuiltinLed(pub bool);
 
 // --- sensors ----------------------------------------------------------------
 
 /// Line-following reflectance sensors (`l` status), raw counts.
-#[derive(Component, Default, Clone, Copy, Debug)]
+#[derive(Component, Default, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
 pub struct LineSensors {
 	pub left: i16,
 	pub center: i16,
@@ -124,7 +170,8 @@ pub struct LineSensors {
 /// Color sensor (`c` status): the raw per-channel counts plus the calibrated
 /// reading cached as a [`Color`]. [`apply_status`](super::systems::apply_status)
 /// refreshes `color` from `raw` via [`ColorSensor::normalize_color`].
-#[derive(Component, Default, Clone, Copy, Get)]
+#[derive(Component, Default, Clone, Copy, Get, Reflect)]
+#[reflect(Component, Default)]
 pub struct ColorSensor {
 	raw: (i16, i16, i16),
 	color: Color,
@@ -156,7 +203,8 @@ impl ColorSensor {
 }
 
 /// Time-of-flight distance sensors (`d` short read; `f` adds top/bottom).
-#[derive(Component, Default, Clone, Copy, Debug)]
+#[derive(Component, Default, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
 pub struct Tof {
 	pub left: Distance,
 	pub center_left: Distance,
@@ -168,24 +216,28 @@ pub struct Tof {
 }
 
 /// IMU readout (`i` status): linear acceleration and angular rate.
-#[derive(Component, Default, Clone, Copy)]
+#[derive(Component, Default, Clone, Copy, Reflect)]
+#[reflect(Component, Default)]
 pub struct Imu {
 	pub accel: Vec3,
 	pub gyro: Vec3,
 }
 
 /// Orientation from the `q` status (roll, pitch, yaw) as a rotation.
-#[derive(Component, Default, Clone, Copy, Deref)]
+#[derive(Component, Default, Clone, Copy, Deref, Reflect)]
+#[reflect(Component, Default)]
 pub struct Orientation(pub Quat);
 
 /// Robot pose from the `z` status: the planar position (x, y in mm) and heading
 /// (theta about Z) as a 2D rigid transform.
-#[derive(Component, Default, Clone, Copy, Deref)]
+#[derive(Component, Default, Clone, Copy, Deref, Reflect)]
+#[reflect(Component, Default)]
 pub struct RobotPose(pub Isometry2d);
 
 /// Touch button bitmask (`t` status). See
 /// [`TouchButton`](super::types::TouchButton).
-#[derive(Component, Default, Clone, Copy, Debug)]
+#[derive(Component, Default, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
 pub struct TouchValue(pub u8);
 
 impl TouchValue {
@@ -194,7 +246,8 @@ impl TouchValue {
 }
 
 /// Move/tilt bitmask (`m` status). Drives the shake/lift/tilt observer events.
-#[derive(Component, Default, Clone, Copy, Debug)]
+#[derive(Component, Default, Clone, Copy, Debug, Reflect)]
+#[reflect(Component, Default)]
 pub struct MotionValue(pub u8);
 
 impl MotionValue {

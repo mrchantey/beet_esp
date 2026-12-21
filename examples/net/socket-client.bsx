@@ -1,0 +1,7 @@
+<!-- WebSocket client: a socket kept connected to the host echo server, greeting
+     it on each connection and logging every echo. Start the server first with
+     `beet socket-server`, set `url` to its host, then push with
+     `beet load examples/net/socket-client.bsx`. A `wss://` server needs a
+     `secure` firmware and a pinned `trust`. -->
+<RequireCfg cfg="feature:beet_esp/sockets && feature:beet_esp/router"/>
+<PersistentSocket url="ws://192.168.86.221:8338" {GreetEcho{greeting:"gday from esp32"}}/>

@@ -1,0 +1,25 @@
+<!-- Alvik wheels: both wheels step through four target speeds three seconds
+     apart, beside each wheel's measured speed, which follows them. Runs on
+     push: `beet load examples/alvik/wheels.bsx`. -->
+<RequireCfg cfg="feature:beet_esp/alvik"/>
+<Parallel {RunOnReady}>
+	<Repeat><Sequence>
+		<Log message="wheels: 10 rpm"/>
+		<SetWheels rpm=10.0/>
+		<EndInDuration duration="3s"/>
+		<Log message="wheels: 30 rpm"/>
+		<SetWheels rpm=30.0/>
+		<EndInDuration duration="3s"/>
+		<Log message="wheels: -20 rpm"/>
+		<SetWheels rpm=-20.0/>
+		<EndInDuration duration="3s"/>
+		<Log message="wheels: stop"/>
+		<SetWheels rpm=0.0/>
+		<EndInDuration duration="3s"/>
+	</Sequence></Repeat>
+	<Repeat><Sequence>
+		<Log message="left" value=$entity:AlvikRobot/LeftWheel/WheelState.speed/>
+		<Log message="right" value=$entity:AlvikRobot/RightWheel/WheelState.speed/>
+		<EndInDuration duration="500ms"/>
+	</Sequence></Repeat>
+</Parallel>

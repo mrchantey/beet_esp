@@ -13,7 +13,8 @@
 //! Every value above is one of the board's settings, written into its flash
 //! by the host, never compiled in, so changing the hosts is a write of the
 //! settings, not a rebuild. The box stores only the proxy credential's hash,
-//! `PROXY_CREDENTIAL`, the hex of `H(username:realm:password)`.
+//! `PROXY_CREDENTIAL`, the hex of `H(username:realm:password)`. The proxy
+//! itself is the baked entry, `proxy-box.bsx`.
 //!
 //! ```sh
 //! beet board/secrets/box/execute   # write the box's settings, its hosts config/box.hosts
@@ -34,28 +35,9 @@ fn main() {
 			HealthPlugin,
 			WifiPlugin::default().with_access_point(AccessPoint::default()),
 			ClockPlugin::default().with_access_point_server(),
+			RouterPlugin,
 			EspProxyPlugin,
+			BakedEntry::bsx(include_str!("../../proxy-box.bsx")),
 		))
-		.add_systems(Startup, spawn_proxy)
 		.run();
-}
-
-/// The board secret holding the proxy credential's hash.
-const PROXY_CREDENTIAL: &str = "PROXY_CREDENTIAL";
-
-/// Serve the proxy on the access point's address, its credential and hosts
-/// the board's.
-fn spawn_proxy(mut commands: Commands, secrets: Res<BoardSecrets>) -> Result {
-	let hosts = EspProxyPlugin::allowed_hosts(&secrets)?;
-	let names: Vec<_> = hosts.hosts().iter().map(HostPattern::as_str).collect();
-	info!("proxy allows {}", names.join(","));
-	let credential = commands.spawn(secrets.stored(PROXY_CREDENTIAL)).id();
-	commands.spawn((
-		ProxyServer::new(DEFAULT_PROXY_PORT)
-			.with_host(AccessPoint::DEFAULT_ADDRESS.octets())
-			.with_decider(hosts),
-		ProxyCredentialRef(credential),
-		CallOnReady::on_spawn(),
-	));
-	Ok(())
 }

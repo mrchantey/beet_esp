@@ -6,13 +6,13 @@
 #   beet build                                    # compile the Alvik firmware
 #   beet flash                                    # build + flash over USB, then monitor
 #   beet monitor                                  # tail the firmware's RTT output
-#   beet load templates/alvik/dance-routine.bsx   # push a `.bsx` scene to the device
+#   beet load examples/alvik/dance-routine.bsx   # push a `.bsx` scene to the device
 #   beet run dance-routine                        # call a route the scene installed
 #   beet dump                                     # print the device's current scene
 #   beet clear                                    # despawn the scene + reset the hardware
 #
 # The firmware lifecycle verbs (build/flash/monitor) are reusable `<Command>`
-# workflows in `templates/infra/`; the scene verbs push over HTTP to the device
+# workflows in `infra/`; the scene verbs push over HTTP to the device
 # named by `--url`. Requires a `beet` built with the
 # scene-management + Command/ExchangeSequence capabilities (`just install-cli`).
 
@@ -60,13 +60,19 @@ fmt *args:
 	cargo +{{ fmt-toolchain }} fmt -p beet_esp {{ args }}
 	cargo +{{ fmt-toolchain }} fmt --manifest-path macros/Cargo.toml {{ args }}
 
+# Build the firmware with `features` on top of the defaults, ie
+# `just firmware alvik,sockets`, the variant an example's `<RequireCfg/>` names.
+firmware features="":
+	. ./esp-env.sh && cargo build --release --features "{{ features }}"
+
 # On-device unit tests (beet's own harness over semihosting).
 test:
 	. ./esp-env.sh && cargo test -p beet_esp --lib
 
-# Every build target without a board: the on-device test binary, both firmwares,
-# each example under exactly its `required-features`, and the host-compiled
-# scene types. Fails on the first error or warning.
+# Every build target without a board: the on-device test binary, the firmware
+# variants the example scenes need, the proxy box, each example still Rust under
+# exactly its `required-features`, and the host-compiled scene types. Fails on
+# the first error or warning.
 check-all:
 	#!/usr/bin/env bash
 	set -euo pipefail
@@ -79,25 +85,20 @@ check-all:
 		if grep -qE '^(warning|error)' <<<"$log"; then echo "$log"; exit 1; fi
 	}
 	gate test -p beet_esp --lib --no-run
+	gate test -p beet_esp --lib --no-run --features alvik
 	gate test -p beet_esp --lib --no-run --features box_client
+	gate test -p beet_esp --lib --no-run --features proxy
+	# the firmware variants the example scenes need
 	gate build
+	gate build --features alvik
+	gate build --features alvik,sockets
+	gate build --features mdns,sockets
 	gate build --features proxy --bin proxy-box
-	gate build --no-default-features --features device,alvik,router,wifi,quickjs
-	gate build --no-default-features --features device,led --example blinky --example led_scan
-	gate build --no-default-features --features wifi,action --example http_client --example http_server
-	gate build --no-default-features --features wifi,action,sockets --example socket_client
+	# the examples that stay Rust
+	gate build --no-default-features --features device,led --example led_scan
 	gate build --no-default-features --features ble --example bluetooth-client
-	gate build --no-default-features --features mdns --example mdns_server --example mdns_browser
-	gate build --no-default-features --features led,wifi,action --example kitchen_sink
-	gate build --no-default-features --features device,action --example behavior_tree
-	gate build --no-default-features --features device,router,wifi --example ecs_router
-	gate build --no-default-features --features device --example world_serde
-	gate build --no-default-features --features random --example random
-	gate build --no-default-features --features clock --example clock
-	gate build --no-default-features --features device,alvik --example alvik-codec-selftest --example alvik-blinky --example alvik-wheels --example alvik-drive --example alvik-servo --example alvik-sensors --example alvik-line-follower --example alvik-touch-move
-	gate build --no-default-features --features device,alvik,router,wifi --example alvik-rc
+	gate build --no-default-features --features device,quickjs --example scripting_bench
 	gate build --no-default-features --features device --example sticks3_hello --example raster_tiny_skia --example raster_zeno
-	gate build --no-default-features --features device,quickjs --example scripting --example scripting_watchdog --example scripting_bench
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features --features led,alvik,router
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features
 	echo "PASS check-all"

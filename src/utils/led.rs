@@ -6,33 +6,40 @@
 //!   by the `alvik` module (it aggregates several LEDs into one wire byte).
 //!
 //! The pure components ([`LedColor`], [`HueFade`], the [`Ws2812Led`] marker)
-//! compile on the host so scenes can carry them; the RMT driver and its systems
-//! live in the [`device`] submodule, re-exported only under the `device` feature.
+//! compile on the host so scenes carry them, `<Ws2812Led {HueFade}/>`, and
+//! [`HueFade`] fades any [`LedColor`], whichever backend writes it. The RMT
+//! driver lives in the [`device`] submodule, re-exported only under the
+//! `device` feature.
 //!
-//! [`LedPlugin`] is registration-only: it installs the [`Ws2812Drivers`]
-//! resource, the driver-claim and flush systems, but spawns no LED entity. Apps
-//! spawn `(LedColor::default(), Ws2812Led)` (see `examples/blinky.rs`).
+//! [`LedPlugin`] registers the components and the fade, and on a device claims
+//! the on-board LED's driver when a [`Ws2812Led`] is added; it spawns no LED
+//! entity, a scene does.
 
 use beet::prelude::*;
 
-/// Backend marker: this LED entity is an addressable WS2812 driven over RMT.
-/// Pair it with a [`LedColor`]; [`flush_ws2812`](device::flush_ws2812) writes the
-/// colour to hardware.
-#[derive(Component, Clone, Copy, Default)]
+/// Backend marker: this LED entity is an addressable WS2812 driven over RMT,
+/// the on-board LED, whose driver is claimed as the marker is added.
+/// [`flush_ws2812`](device::flush_ws2812) writes its [`LedColor`] to hardware.
+#[derive(Debug, Component, Clone, Copy, Default, Reflect)]
+#[reflect(Component, Default)]
+#[require(LedColor)]
 pub struct Ws2812Led;
 
 /// The colour an LED entity should currently show. App systems write it; the
 /// backend flush system reads it and pushes it to the hardware.
-#[derive(Component, Clone, Copy)]
+#[derive(Debug, Component, Clone, Copy, Reflect)]
+#[reflect(Component, Default)]
 pub struct LedColor(pub Color);
 
 impl Default for LedColor {
 	fn default() -> Self { Self(Color::BLACK) }
 }
 
-/// Cycles an entity's [`LedColor`] through the hue wheel. Attach it to an LED
-/// entity and [`cycle_hue`](device::cycle_hue) advances it each update.
-#[derive(Component, Clone, Copy)]
+/// Cycles an entity's [`LedColor`] through the hue wheel, whichever backend
+/// shows it: [`cycle_hue`] advances it each update.
+#[derive(Debug, Component, Clone, Copy, PartialEq, Reflect)]
+#[reflect(Component, Default)]
+#[require(LedColor)]
 pub struct HueFade {
 	/// Current hue in degrees, 0..360.
 	pub hue: f32,
@@ -49,6 +56,34 @@ impl Default for HueFade {
 	}
 }
 
+/// Registers the LED components and the fade on every build, and on a device
+/// the WS2812 backend: the claim of the on-board LED's peripherals as the
+/// first live [`Ws2812Led`] is added ([`OnboardLed`]), and the per-frame
+/// [`flush_ws2812`] write. Spawns no entity, a scene does.
+#[derive(Default)]
+pub struct LedPlugin;
+
+impl Plugin for LedPlugin {
+	fn build(&self, app: &mut App) {
+		app.register_type::<LedColor>()
+			.register_type::<HueFade>()
+			.register_type::<Ws2812Led>()
+			.add_systems(Update, cycle_hue);
+		#[cfg(feature = "device")]
+		app.add_systems(Update, device::flush_ws2812.after(cycle_hue))
+			.add_observer(device::claim_ws2812_driver)
+			.add_observer(device::release_ws2812_driver);
+	}
+}
+
+/// Advances every [`HueFade`] and writes the resulting colour to its [`LedColor`].
+pub fn cycle_hue(mut query: Query<(&mut HueFade, &mut LedColor)>) {
+	for (mut fade, mut color) in &mut query {
+		fade.hue = (fade.hue + fade.step) % 360.0;
+		color.0 = Color::hsl(fade.hue, 1.0, 0.5);
+	}
+}
+
 #[cfg(feature = "device")]
 pub use device::*;
 
@@ -57,7 +92,6 @@ pub use device::*;
 /// compile for the host.
 #[cfg(feature = "device")]
 mod device {
-	use super::HueFade;
 	use super::LedColor;
 	use super::Ws2812Led;
 	use beet::prelude::*;
@@ -74,85 +108,62 @@ mod device {
 	use esp_hal::rmt::TxChannelCreator;
 	use esp_hal::time::Rate;
 
-	/// The WS2812 drivers in play, keyed by their LED entity. A non-send resource
-	/// because RMT channels are `!Send`. Populated at [`PostStartup`] by
-	/// [`claim_ws2812_drivers`] from the peripherals
-	/// [`bring_up`](crate::esp32_plugin) exposed; an entry's [`Ws2812`] drop
-	/// resets the peripheral.
-	#[derive(Default)]
-	pub struct Ws2812Drivers(pub HashMap<Entity, Ws2812>);
+	/// The on-board LED's driver, claimed by the first [`Ws2812Led`] and kept
+	/// for every one after, since a scene's LED comes and goes with the scene.
+	/// A non-send resource because RMT channels are `!Send`; its [`Ws2812`]
+	/// drop resets the peripheral.
+	pub struct OnboardLed(pub Ws2812);
 
-	/// Registers the WS2812 backend: the [`Ws2812Drivers`] resource, the
-	/// [`PostStartup`] claim of the on-board LED's peripherals, and the per-frame
-	/// [`flush_ws2812`] write. Spawns no entity — the app does that.
-	pub struct LedPlugin;
+	/// Claim the on-board LED's peripherals (`RMT` + `GPIO48`) as the first
+	/// [`Ws2812Led`] outside an [`Inert`] tree is added, from what
+	/// [`bring_up`](crate::esp32_plugin) exposed.
+	pub(super) fn claim_ws2812_driver(
+		ev: On<Add<Ws2812Led>>,
+		mut commands: Commands,
+	) {
+		let entity = ev.entity;
+		commands.queue(move |world: &mut World| -> Result {
+			// an inert tree, ie a load check, renders without driving hardware,
+			// asked once the command applies so the tree is whole
+			if Inert::holds(world, entity)
+				|| world.contains_non_send::<OnboardLed>()
+			{
+				return Ok(());
+			}
+			let (Some(rmt), Some(pin)) = (
+				world.remove_non_send::<RMT<'static>>(),
+				world.remove_non_send::<GPIO48<'static>>(),
+			) else {
+				bevybail!(
+					"no on-board LED to claim: add Esp32Plugin, which exposes RMT and GPIO48"
+				);
+			};
+			world.insert_non_send(OnboardLed(Ws2812::new(rmt, pin)));
+			Ok(())
+		});
+	}
 
-	impl Plugin for LedPlugin {
-		fn build(&self, app: &mut App) {
-			app.insert_non_send(Ws2812Drivers::default())
-				.add_systems(PostStartup, claim_ws2812_drivers)
-				.add_systems(Update, (cycle_hue, flush_ws2812).chain())
-				.add_observer(release_ws2812_driver);
+	/// Turn the on-board LED off as a [`Ws2812Led`] goes, keeping the driver for
+	/// the next.
+	pub(super) fn release_ws2812_driver(
+		_ev: On<Remove<Ws2812Led>>,
+		led: Option<NonSendMut<OnboardLed>>,
+	) {
+		if let Some(mut led) = led {
+			led.0.write(Color::BLACK);
 		}
 	}
 
-	/// Build a [`Ws2812`] for each [`Ws2812Led`] entity from the on-board LED's
-	/// peripherals (`RMT` + `GPIO48`) and store it keyed by the entity.
-	///
-	/// Exclusive so it can pull the non-send peripherals. Runs in [`PostStartup`],
-	/// after the app's [`Startup`] spawns its LED entity. Only the single on-board
-	/// LED is wired up here; supporting more would draw pins from a pool.
-	fn claim_ws2812_drivers(world: &mut World) {
-		let entities =
-			world.with_state::<Query<Entity, With<Ws2812Led>>, _>(|query| {
-				query.iter().collect::<alloc::vec::Vec<_>>()
-			});
-		let Some(&entity) = entities.first() else {
+	/// Writes a changed [`Ws2812Led`]'s [`LedColor`] to the on-board LED.
+	pub(super) fn flush_ws2812(
+		led: Option<NonSendMut<OnboardLed>>,
+		query: Populated<&LedColor, (With<Ws2812Led>, Changed<LedColor>)>,
+	) {
+		let Some(mut led) = led else {
 			return;
 		};
-		let rmt = world.remove_non_send::<RMT<'static>>().expect(
-			"add Esp32Plugin before LedPlugin — bring_up provides the RMT peripheral",
-		);
-		let pin = world.remove_non_send::<GPIO48<'static>>().expect(
-			"add Esp32Plugin before LedPlugin — bring_up provides GPIO48",
-		);
-		let led = Ws2812::new(rmt, pin);
-		world
-			.get_non_send_mut::<Ws2812Drivers>()
-			.expect("LedPlugin inserts Ws2812Drivers")
-			.0
-			.insert(entity, led);
-	}
-
-	/// Drop a [`Ws2812Led`] entity's driver when the marker is removed, freeing
-	/// the channel (its [`Ws2812`] drop resets the peripheral).
-	fn release_ws2812_driver(
-		remove: On<Remove<Ws2812Led>>,
-		mut drivers: NonSendMut<Ws2812Drivers>,
-	) {
-		drivers.0.remove(&remove.entity);
-	}
-
-	/// Advances every [`HueFade`] and writes the resulting colour to its [`LedColor`].
-	fn cycle_hue(mut query: Query<(&mut HueFade, &mut LedColor)>) {
-		for (mut fade, mut color) in &mut query {
-			fade.hue = (fade.hue + fade.step) % 360.0;
-			color.0 = Color::hsl(fade.hue, 1.0, 0.5);
-		}
-	}
-
-	/// Writes each changed [`Ws2812Led`] entity's [`LedColor`] to its driver.
-	fn flush_ws2812(
-		mut drivers: NonSendMut<Ws2812Drivers>,
-		query: Populated<
-			(Entity, &LedColor),
-			(With<Ws2812Led>, Changed<LedColor>),
-		>,
-	) {
-		for (entity, color) in &query {
-			if let Some(led) = drivers.0.get_mut(&entity) {
-				led.write(color.0);
-			}
+		for color in &query {
+			led.0.write(color.0);
 		}
 	}
 

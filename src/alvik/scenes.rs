@@ -23,8 +23,45 @@ impl Plugin for AlvikScenePlugin {
 	fn build(&self, app: &mut App) {
 		app.register_type::<DriveHandler>()
 			.register_type::<LedHandler>()
+			// the leaves
 			.register_type::<LineFollowStep>()
 			.register_type::<RoombaStep>()
+			.register_type::<Rotate>()
+			.register_type::<SetServo>()
+			.register_type::<SetWheels>()
+			.register_type::<SetLed>()
+			// the robot's hardware, authored under `<Alvik>`, and its state, which
+			// a scene reads, ie `$entity:AlvikRobot/LineSensors`
+			.register_type::<AlvikRobot>()
+			.register_type::<AlvikLed>()
+			.register_type::<Wheel>()
+			.register_type::<LeftWheel>()
+			.register_type::<RightWheel>()
+			.register_type::<WheelTarget>()
+			.register_type::<WheelState>()
+			.register_type::<Servo>()
+			.register_type::<Connected>()
+			.register_type::<FirmwareVersion>()
+			.register_type::<BehaviorCode>()
+			.register_type::<BatterState>()
+			.register_type::<Illuminator>()
+			.register_type::<BuiltinLed>()
+			.register_type::<LineSensors>()
+			.register_type::<ColorSensor>()
+			.register_type::<Tof>()
+			.register_type::<Imu>()
+			.register_type::<Orientation>()
+			.register_type::<RobotPose>()
+			.register_type::<TouchValue>()
+			.register_type::<MotionValue>()
+			// each event a scene reacts to, `<Sequence {RunOn<Shaken>}>`
+			.install_types::<(
+				RunOn<TouchPressed>,
+				RunOn<Shaken>,
+				RunOn<Lifted>,
+				RunOn<Dropped>,
+				RunOn<Tilted>,
+			)>()
 			// The `<Alvik>` root element: assembles the robot's hardware bundle and
 			// slots its body (the scene server). The firmware boots the server under
 			// the robot, so the robot is the scene root and a loaded `<SetDrive>` leaf
@@ -65,24 +102,25 @@ fn reset_robot(
 	}
 }
 
-/// The `<Alvik>` root element: the robot's full hardware bundle (the [`AlvikRobot`]
-/// marker, every state + sensor component including the commanded
-/// [`DifferentialDrive`], and the wheel / servo / RGB-LED children), with a
-/// `<slot/>` hosting its body: the scene server goes there, so the boot tree is
-/// `<Alvik><HttpServer {CallOnReady}><Router>…</Router></HttpServer></Alvik>`.
+/// The `<Alvik>` root element: the robot's fixed hardware bundle (the
+/// [`AlvikRobot`] marker, every state + sensor component including the
+/// commanded [`DifferentialDrive`], and the wheel and servo children), with a
+/// `<slot/>` hosting what the entry authors: its RGB UI LEDs and the scene
+/// server, so the boot tree is
+/// `<Alvik><AlvikLed side="Left"/><AlvikLed side="Right"/><HttpServer {CallOnReady}>..</HttpServer></Alvik>`.
 ///
 /// Because the robot is the *root* of that tree, a loaded behaviour's
-/// [`AgentQuery`] resolves its agent to this entity by root-ancestor fallback (a
-/// loaded `<RouteAction>` is parented under the server's router, whose root
+/// [`ActionOfQuery`] resolves the entity it acts on to this one by its tree root
+/// fallback (a pushed scene mounts under the server's router, whose root
 /// ancestor is the robot). So a `<SetDrive>` leaf writes the robot's `DifferentialDrive` with no
 /// marker, no `ActionOf` and no resource; a route whose agent lacks a
 /// `DifferentialDrive` errors loudly, the desired feedback.
 ///
 /// Mirrors beet's [`Foxie`](beet::prelude::Foxie) template: a Rust `#[template]`
 /// has no neutral host (`<Fragment>` is `.bsx`-only), so an inert `<span>` carries
-/// the bundle and the slot. The `Element` is harmless on a hardware entity (it is
-/// never rendered), and the robot's transport systems query `With<AlvikRobot>`
-/// regardless.
+/// the bundle and the slot, and one each the wheels and servos. The `Element` is
+/// harmless on a hardware entity (it is never rendered), and the robot's
+/// transport systems query `With<AlvikRobot>` regardless.
 #[template]
 pub fn Alvik() -> impl Bundle {
 	rsx! {
@@ -112,29 +150,28 @@ pub fn Alvik() -> impl Bundle {
 				TouchValue::default(),
 				MotionValue::default(),
 			),
-			children![
-				(
-					Wheel { side: Side::Left },
-					WheelState::default(),
-					WheelTarget::Speed(AngularVelocity::default()),
-				),
-				(
-					Wheel { side: Side::Right },
-					WheelState::default(),
-					WheelTarget::Speed(AngularVelocity::default()),
-				),
-				(Servo {
-					id: ServoId::A,
-					position: Angle::from_degrees(90.0),
-				}),
-				(Servo {
-					id: ServoId::B,
-					position: Angle::from_degrees(90.0),
-				}),
-				(AlvikLed { side: Side::Left }, LedColor::default()),
-				(AlvikLed { side: Side::Right }, LedColor::default()),
-			],
 		)}>
+			// the wheels and servos are children beside the slot's, never a
+			// `children![]` in the bundle, whose `Children` the slot's would
+			// duplicate
+			<span {(
+				LeftWheel,
+				WheelState::default(),
+				WheelTarget::Speed(AngularVelocity::default()),
+			)}/>
+			<span {(
+				RightWheel,
+				WheelState::default(),
+				WheelTarget::Speed(AngularVelocity::default()),
+			)}/>
+			<span {Servo {
+				id: ServoId::A,
+				position: Angle::from_degrees(90.0),
+			}}/>
+			<span {Servo {
+				id: ServoId::B,
+				position: Angle::from_degrees(90.0),
+			}}/>
 			<slot/>
 		</span>
 	}
@@ -144,11 +181,11 @@ pub fn Alvik() -> impl Bundle {
 // Alvik authoring widgets
 // ---------------------------------------------------------------------------
 
-// `<SetDrive linear={60.0} angular={0.0}/>` resolves to the upstream, environment-
-// agnostic `beet::prelude::SetDrive` leaf (registered by `ActionPlugin`): it writes
-// the agent's commanded `DifferentialDrive`, which on the robot is the `AlvikRobot`
-// root resolved by `AgentQuery`'s root-ancestor fallback (the loaded route is a
-// descendant of the robot, which is the scene root). No firmware façade, no marker.
+// `<SetDrive linear=60 angular=0/>` resolves to the upstream, environment-agnostic
+// `beet::prelude::SetDrive` leaf (registered by `ActionPlugin`): it writes the
+// commanded `DifferentialDrive` of the entity it acts on, which on the robot is
+// `firmware.bsx`'s `<Alvik>` root, resolved by `ActionOfQuery`'s tree root
+// fallback since a pushed scene mounts beneath it. No firmware façade, no marker.
 
 /// `<AlvikScript script="...">` — a behaviour-tree leaf running a
 /// script robot controller each tick (`input.depth_mm`/`input.line_*`/`input.state`

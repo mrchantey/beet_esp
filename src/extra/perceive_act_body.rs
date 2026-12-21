@@ -6,7 +6,7 @@
 //! reflectable pieces a pushed `.bsx` composes — the [`AgentSocket`] transport and
 //! the [`WhoAmi`] / `drive` capability routes — so the scene, not the firmware,
 //! decides the agent url and which capability sits at which path (see
-//! `templates/alvik/perceive-act-body.bsx`):
+//! `examples/alvik/perceive-act-body.bsx`):
 //!
 //! ```xml
 //! <AgentSocket url="wss://192.168.86.221:8338">

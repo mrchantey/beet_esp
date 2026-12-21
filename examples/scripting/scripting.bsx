@@ -1,0 +1,13 @@
+<!-- Scripting: a sequence of QuickJS steps, each a `<script bx:run>` leaf
+     logging through `console`. Runs on push:
+     `beet load examples/scripting/scripting.bsx`. -->
+<RequireCfg cfg="feature:beet_esp/quickjs && feature:beet_esp/router"/>
+<Sequence {RunOnReady}>
+	<script bx:run>console.log("quickjs eval 40+2 =", 40 + 2)</script>
+	<script bx:run>console.log("quickjs eval string =", "hello " + "quickjs")</script>
+	<script bx:run>console.log("quickjs arrow fn =", (() => 6 * 7)())</script>
+	<script bx:run>
+		console.error("this is an error line");
+		console.dir({ name: "alvik", speed: 42, tags: ["a", "b"] });
+	</script>
+</Sequence>

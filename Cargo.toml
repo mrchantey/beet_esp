@@ -37,7 +37,7 @@ test              = false
 [[bin]]
 name              = "proxy-box"
 path              = "src/bin/proxy-box.rs"
-required-features = ["proxy"]
+required-features = ["proxy", "router"]
 test              = false
 
 # The AlvikCarrier (STM32) firmware flasher: a USB↔UART1 bridge into the STM32
@@ -170,56 +170,21 @@ tls = ["wifi", "dep:embedded-tls", "dep:rand_core"]
 # `cargo test -p beet_esp --lib --features box_client`.
 box_client = ["tls", "clock", "action", "random", "beet/proxy"]
 
-# Examples are grouped into subdirectories (led/, net/, esp32/, app/,
-# scripting/), so each needs an explicit path. They only build when their
-# required features are on, so e.g. `blinky` stays lean:
-# `cargo run --release --no-default-features --features led --example blinky`.
-
-# --- examples/led ---
-[[example]]
-name             = "blinky"
-path             = "examples/led/blinky.rs"
-required-features = ["device", "led"]
+# The examples are scenes (`examples/<group>/*.bsx`), pushed to a running
+# firmware with `beet load`. These few stay Rust, each saying why in its header:
+# a GPIO diagnostic, the BLE driver itself, a measurement a scene would distort,
+# and the M5Stack StickS3 probes.
 
 [[example]]
 name             = "led_scan"
 path             = "examples/led/led_scan.rs"
 required-features = ["device", "led"]
 
-# --- examples/net ---
-[[example]]
-name             = "http_client"
-path             = "examples/net/http_client.rs"
-required-features = ["wifi", "action"]
-
-[[example]]
-name             = "http_server"
-path             = "examples/net/http_server.rs"
-required-features = ["wifi", "action"]
-
-[[example]]
-name             = "socket_client"
-path             = "examples/net/socket_client.rs"
-required-features = ["wifi", "action", "sockets"]
-
 [[example]]
 name             = "bluetooth-client"
 path             = "examples/net/bluetooth-client.rs"
 required-features = ["ble"]
 
-[[example]]
-name             = "mdns_server"
-path             = "examples/net/mdns_server.rs"
-required-features = ["mdns"]
-
-[[example]]
-name             = "mdns_browser"
-path             = "examples/net/mdns_browser.rs"
-required-features = ["mdns"]
-
-# --- examples/m5 ---
-# The M5Stack StickS3 probes: its bring-up and the rasterizer bench, run with
-# `--no-default-features --features device` so no feature claims its pins.
 [[example]]
 name             = "sticks3_hello"
 path             = "examples/m5/sticks3_hello.rs"
@@ -235,98 +200,6 @@ name             = "raster_zeno"
 path             = "examples/m5/raster_zeno.rs"
 required-features = ["device"]
 
-# --- examples/app ---
-[[example]]
-name             = "kitchen_sink"
-path             = "examples/app/kitchen_sink.rs"
-required-features = ["led", "wifi", "action"]
-
-[[example]]
-name             = "behavior_tree"
-path             = "examples/app/behavior_tree.rs"
-required-features = ["device", "action"]
-
-[[example]]
-name             = "ecs_router"
-path             = "examples/app/ecs_router.rs"
-required-features = ["device", "router", "wifi"]
-
-# world_serde needs neither radio nor LED — just the chip bring-up, so `device`.
-[[example]]
-name             = "world_serde"
-path             = "examples/app/world_serde.rs"
-required-features = ["device"]
-
-# --- examples/esp32 ---
-[[example]]
-name             = "random"
-path             = "examples/esp32/random.rs"
-required-features = ["random"]
-
-[[example]]
-name             = "clock"
-path             = "examples/esp32/clock.rs"
-required-features = ["clock"]
-
-# Alvik examples live in examples/alvik/ so need explicit paths. The
-# behaviour-tree / observer demos additionally enable `action`.
-[[example]]
-name             = "alvik-codec-selftest"
-path             = "examples/alvik/codec_selftest.rs"
-required-features = ["device", "alvik"]
-
-[[example]]
-name             = "alvik-blinky"
-path             = "examples/alvik/blinky.rs"
-required-features = ["device", "alvik"]
-
-[[example]]
-name             = "alvik-wheels"
-path             = "examples/alvik/wheels.rs"
-required-features = ["device", "alvik"]
-
-[[example]]
-name             = "alvik-drive"
-path             = "examples/alvik/drive.rs"
-required-features = ["device", "alvik"]
-
-[[example]]
-name             = "alvik-servo"
-path             = "examples/alvik/servo.rs"
-required-features = ["device", "alvik"]
-
-[[example]]
-name             = "alvik-sensors"
-path             = "examples/alvik/sensors.rs"
-required-features = ["device", "alvik"]
-
-[[example]]
-name             = "alvik-line-follower"
-path             = "examples/alvik/line_follower.rs"
-required-features = ["device", "alvik"]
-
-[[example]]
-name             = "alvik-touch-move"
-path             = "examples/alvik/touch_move.rs"
-required-features = ["device", "alvik"]
-
-[[example]]
-name             = "alvik-rc"
-path             = "examples/alvik/rc.rs"
-required-features = ["device", "alvik", "router", "wifi"]
-
-# The QuickJS smoke test: does the engine build and run on device.
-[[example]]
-name             = "scripting"
-path             = "examples/scripting/scripting.rs"
-required-features = ["device", "quickjs"]
-
-[[example]]
-name             = "scripting_watchdog"
-path             = "examples/scripting/scripting_watchdog.rs"
-required-features = ["device", "quickjs"]
-
-# The QuickJS heap and per-eval cost on device.
 [[example]]
 name             = "scripting_bench"
 path             = "examples/scripting/scripting_bench.rs"
@@ -459,9 +332,6 @@ edge-dhcp = { version = "0.8.1", optional = true, default-features = false, feat
 edge-nal = { version = "0.7", optional = true }
 
 critical-section = { version = "1.2.0", optional = true }
-# Extension-trait macro (`#[extend::ext]`), matching beet's version. Used by the
-# `quickjs` module's esp-tuned `Runtime` constructor.
-extend           = "1"
 embassy-futures  = { version = "0.1.2", optional = true }
 # The `Stream` trait for the socket client's inbound-channel reader (matches the
 # `futures-core` beet_net's `SocketReader` is defined over). Trait only, no alloc.

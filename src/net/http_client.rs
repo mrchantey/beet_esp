@@ -112,7 +112,7 @@ pub(crate) async fn client_driver(stack: Stack<'static>) {
 async fn exchange(stack: Stack<'static>, job: ClientJob) -> Result<Response> {
 	// `.local` names are not in unicast DNS; resolve them over mDNS multicast via
 	// the responder/resolver task (only present under the `mdns` feature, and only
-	// running if an `MDns` server is up). Falls through to unicast DNS otherwise,
+	// running if an `MdnsAdvertiser` server is up). Falls through to unicast DNS otherwise,
 	// so a `.local` lookup with no mDNS task simply fails the normal way.
 	#[cfg(feature = "mdns")]
 	if job.host.ends_with(".local") {

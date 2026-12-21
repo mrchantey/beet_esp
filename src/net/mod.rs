@@ -65,8 +65,6 @@ pub use access_point::AccessPoint;
 #[cfg(feature = "access_point")]
 pub use access_point::AccessPointStack;
 #[cfg(feature = "mdns")]
-pub use mdns::MDns;
-#[cfg(feature = "mdns")]
 pub use mdns_browser::EmbassyUdpEndpoint;
 #[cfg(feature = "mdns")]
 pub use mdns_browser::EmbassyUdpSocket;

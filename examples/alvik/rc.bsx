@@ -1,0 +1,8 @@
+<!-- Alvik remote control: two direct route handlers under one router. Drive the
+     robot with `beet run drive/forward` (forward/back/left/right/stop) and toggle
+     a UI LED with `beet run led/left/on`. Push with `beet load examples/alvik/rc.bsx`. -->
+<RequireCfg cfg="feature:beet_esp/alvik"/>
+<Router>
+	<Route path="drive/:dir" {DriveHandler}/>
+	<Route path="led/:side/:state" {LedHandler}/>
+</Router>

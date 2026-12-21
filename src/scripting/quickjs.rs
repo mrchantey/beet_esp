@@ -13,59 +13,11 @@ use rquickjs::Coerced;
 use rquickjs::Ctx;
 use rquickjs::Function;
 use rquickjs::Object;
-use rquickjs::Runtime;
 use rquickjs::Value;
 use rquickjs::function::Rest;
 
 extern crate alloc;
 use alloc::string::String;
-
-/// The C stack budget handed to QuickJS on this target. The engine's default is
-/// 1 MB, which overshoots the esp main-task stack: its overflow guard then sits
-/// past the real stack bottom, so deep scripts smash the stack (hard fault)
-/// instead of raising a `RangeError`. This keeps the guard inside the real stack.
-pub const ESP_STACK_LIMIT: usize = 64 * 1024;
-
-/// Extension adding an esp-tuned [`Runtime`] constructor.
-#[extend::ext(name = RuntimeEspExt)]
-pub impl Runtime {
-	/// Like [`Runtime::new`], but caps the stack-overflow guard to a budget that
-	/// fits the esp main-task stack (see [`ESP_STACK_LIMIT`]). Prefer this over
-	/// [`Runtime::new`] on device so deep scripts fail cleanly.
-	///
-	/// Additionally sets a default deadline of two seconds.
-	fn new_esp() -> rquickjs::Result<Runtime> {
-		let runtime = Runtime::new()?;
-		runtime.set_max_stack_size(ESP_STACK_LIMIT);
-		runtime.set_deadline(Duration::from_secs(2));
-		Ok(runtime)
-	}
-
-	/// Install an interrupt handler that aborts a synchronous script once it has
-	/// run for longer than `budget`. QuickJS calls the handler periodically while
-	/// executing; returning `true` raises an `InterruptError`, so a runaway loop
-	/// (`while (true) {}`) returns an `Err` instead of wedging the executor.
-	///
-	/// The budget starts now, so call this just before the [`eval`] it guards
-	/// (or reinstall per eval). This is the hook to feed a watchdog from too, if
-	/// one is ever armed — note esp-hal's `init` disables all hardware
-	/// watchdogs, so today nothing resets the chip for a long sync script; this
-	/// guard is what bounds them. Pass `None` via [`clear_deadline`] to remove it.
-	fn set_deadline(&self, budget: core::time::Duration) {
-		let start_us = Instant::now().duration_since_epoch().as_micros();
-		let budget_us = budget.as_micros() as u64;
-		self.set_interrupt_handler(Some(alloc::boxed::Box::new(move || {
-			Instant::now()
-				.duration_since_epoch()
-				.as_micros()
-				.saturating_sub(start_us)
-				>= budget_us
-		})));
-	}
-
-	/// Remove any deadline installed by [`set_deadline`].
-	fn clear_deadline(&self) { self.set_interrupt_handler(None); }
-}
 
 /// Install a `console` global on `ctx` whose `log`, `error` and `dir` methods
 /// stream to the `log` facade over RTT. `log`/`error` join their arguments with spaces

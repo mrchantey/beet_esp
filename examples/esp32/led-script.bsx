@@ -1,0 +1,16 @@
+<!-- Bare-ESP32 demo: the on-board WS2812 driven by a script program, cycling
+     red/green/blue from the elapsed time and counting ticks in `state`. Repeats
+     every 100ms. Push with `beet load examples/esp32/led-script.bsx`, run with
+     `beet run led-script`. -->
+<RequireCfg cfg="feature:beet_esp/led && feature:beet_esp/quickjs"/>
+<RouteAction path="led-script">
+	<Repeat><Sequence>
+		<LedScript script='{
+			const count = "count" in input.state ? input.state.count : 0;
+			const phase = Math.floor(input.elapsed_ms / 500) % 3;
+			const led = phase == 0 ? 0xff0000 : phase == 1 ? 0x00ff00 : 0x0000ff;
+			return { led, state: { count: count + 1 } };
+		}'/>
+		<EndInDuration duration="100ms"/>
+	</Sequence></Repeat>
+</RouteAction>

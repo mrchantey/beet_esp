@@ -1,21 +1,45 @@
-//! Higher-level, composable capabilities a loaded `.bsx` scene wires together,
-//! built on the firmware's hardware + transport layers.
-//!
-//! Unlike [`alvik`](crate::alvik) (the robot driver) or [`net`](crate::net) (the
-//! socket/HTTP transport), these are *registered* reflectable pieces a pushed scene
-//! composes — nothing here runs by default. Gated like the `alvik` feature since
-//! the perceive-act body needs both `alvik` (the robot) and `sockets` (the exchange
-//! transport back to the agent).
+//! One-off capabilities a pushed scene composes, each a registered reflectable
+//! piece only an example or a single body uses. Nothing here runs until a scene
+//! carries it; [`ExtraPlugin`] registers whichever pieces the build's features
+//! allow.
 
-// The perceive-act body: the reflectable types (the `<AgentSocket>` transport + the
-// `whoami`/`drive` capability routes) a scene wires to turn the Alvik into
-// the v3 socket body client.
+// The perceive-act body: the `<AgentSocket>` transport and the `whoami` and
+// `drive` routes turning the Alvik into the v3 socket body client.
+#[cfg(all(feature = "alvik", feature = "sockets"))]
 pub mod perceive_act_body;
-// The scene that travels with the firmware: embedded at build time and loaded once on
-// boot, so a freshly powered device is ready with no host `beet load`.
-pub mod default_scene;
+// The visit counter the net examples serve.
+#[cfg(feature = "router")]
+pub mod visits;
+// The greet-and-echo piece the socket example rides.
+#[cfg(feature = "sockets")]
+pub mod greet_echo;
+
+use beet::prelude::*;
+
+/// Registers every extra piece the build's features allow.
+pub struct ExtraPlugin;
+
+impl Plugin for ExtraPlugin {
+	#[allow(unused_variables)]
+	fn build(&self, app: &mut App) {
+		#[cfg(feature = "router")]
+		app.register_type::<visits::Visits>()
+			.register_type::<visits::CountVisit>();
+		#[cfg(feature = "sockets")]
+		app.register_type::<greet_echo::GreetEcho>()
+			.add_observer(greet_echo::GreetEcho::greet)
+			.add_observer(greet_echo::GreetEcho::log_echo);
+		#[cfg(all(feature = "alvik", feature = "sockets"))]
+		app.add_plugins(perceive_act_body::PerceiveActBodyPlugin);
+	}
+}
 
 pub mod prelude {
-	pub use super::default_scene::*;
+	pub use super::ExtraPlugin;
+	#[cfg(feature = "sockets")]
+	pub use super::greet_echo::*;
+	#[cfg(all(feature = "alvik", feature = "sockets"))]
 	pub use super::perceive_act_body::*;
+	#[cfg(feature = "router")]
+	pub use super::visits::*;
 }

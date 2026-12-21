@@ -1,0 +1,12 @@
+<!-- beet_router on the device: scripted routes and an ECS-backed counter under
+     the firmware's router, listed at `/`. Push with
+     `beet load examples/app/ecs-router.bsx`, then from the same LAN:
+
+         curl http://<device>:8337/about
+         curl http://<device>:8337/hello?name=pete
+         curl http://<device>:8337/count       # counts on its route entity -->
+<RequireCfg cfg="feature:beet_esp/router && feature:beet_esp/quickjs"/>
+<ScriptRoute path="about" script='"beet_router running no_std on an ESP32-S3.\n"'/>
+<ScriptRoute path="hello"
+	script='"hello, " + (input.params.name ? input.params.name[0] : "world") + "!\n"'/>
+<Route path="count" {CountVisit}/>

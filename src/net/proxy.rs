@@ -29,9 +29,11 @@ use embassy_net::Stack;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 
-/// Registers [`ProxyServer`] and installs the board's backend, so a
-/// `(ProxyServer, ProxyCredentialRef, CallOnReady)` entity serves on the
-/// access point. Add after a [`WifiPlugin`](super::WifiPlugin) serving one.
+/// Registers [`ProxyServer`], [`BoardSecret`] and [`BoardAllowedHosts`] and
+/// installs the board's backend, so a `(ProxyServer, ProxyCredentialRef,
+/// BoardAllowedHosts, CallOnReady)` entity serves on the access point, as
+/// `proxy-box.bsx` declares. Add after a [`WifiPlugin`](super::WifiPlugin)
+/// serving one.
 pub struct EspProxyPlugin;
 
 impl EspProxyPlugin {
@@ -64,14 +66,89 @@ impl EspProxyPlugin {
 
 impl Plugin for EspProxyPlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<ActionPlugin>()
-			.add_plugins(ProxyServerPlugin);
+		// installed, not added: `NetPlugin` installs it too beside a router
+		app.install_types::<(ActionPlugin, ProxyServerPlugin)>()
+			.register_type::<BoardSecret>()
+			.register_type::<BoardAllowedHosts>();
 		if ProxyServer::set_backend(start_esp_proxy).is_err() {
 			app.world_mut()
 				.handle_command_error::<EspProxyPlugin>(bevyhow!(
 					"a proxy backend was already installed"
 				));
 		}
+	}
+}
+
+/// The board setting `label` as this entity's [`StoredSecret`], so a scene
+/// names a secret the board holds, ie the proxy's credential hash:
+///
+/// ```bsx
+/// <BoardSecret bx:ref="credential" label="PROXY_CREDENTIAL"/>
+/// ```
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+#[component(on_add = hook_ext::entity_hook(BoardSecret::insert_stored))]
+pub struct BoardSecret {
+	/// The setting's label, written by `beet board/secrets/<role>/execute`.
+	pub label: SmolStr,
+}
+
+impl BoardSecret {
+	/// Insert the setting's [`StoredSecret`] once the [`BoardSecrets`] are
+	/// to hand, never in an [`Inert`] tree, ie a load check.
+	fn insert_stored(entity: &mut EntityCommands) {
+		entity.queue(|mut entity: EntityWorldMut| -> Result {
+			if Inert::holds(entity.world(), entity.id()) {
+				return Ok(());
+			}
+			let label = entity
+				.get::<BoardSecret>()
+				.map(|secret| secret.label.clone())
+				.unwrap_or_default();
+			let stored = entity
+				.world()
+				.get_resource::<BoardSecrets>()
+				.ok_or_else(|| bevyhow!("`{label}`: the board has no secrets"))?
+				.stored(&label);
+			entity.insert(stored);
+			Ok(())
+		});
+	}
+}
+
+/// Puts each tunnel of the [`ProxyServer`] beside it to the board's
+/// [`ALLOWED_HOSTS`](EspProxyPlugin::ALLOWED_HOSTS), on port `443` alone,
+/// logging the hosts it allows. A setting absent or misread fails the proxy
+/// rather than serving a list it misread.
+#[derive(Debug, Default, Clone, Component, Reflect)]
+#[reflect(Component, Default)]
+#[component(on_add = hook_ext::entity_hook(BoardAllowedHosts::set_decider))]
+pub struct BoardAllowedHosts;
+
+impl BoardAllowedHosts {
+	/// Set the proxy's decider from the board's hosts, never in an [`Inert`]
+	/// tree, ie a load check.
+	fn set_decider(entity: &mut EntityCommands) {
+		entity.queue(|mut entity: EntityWorldMut| -> Result {
+			if Inert::holds(entity.world(), entity.id()) {
+				return Ok(());
+			}
+			let hosts = EspProxyPlugin::allowed_hosts(
+				entity.world().get_resource::<BoardSecrets>().ok_or_else(
+					|| bevyhow!("the board has no secrets naming its hosts"),
+				)?,
+			)?;
+			let names: Vec<_> =
+				hosts.hosts().iter().map(HostPattern::as_str).collect();
+			info!("proxy allows {}", names.join(","));
+			entity
+				.get_mut::<ProxyServer>()
+				.ok_or_else(|| {
+					bevyhow!("`BoardAllowedHosts` needs a `ProxyServer`")
+				})?
+				.decider = Some(SharedDecider::new(hosts));
+			Ok(())
+		});
 	}
 }
 

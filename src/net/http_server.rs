@@ -79,7 +79,7 @@ impl Drop for StopOnDrop {
 /// Reads the port off the [`HttpServer`] component, waits for the embassy
 /// [`Stack`]/[`Spawner`] (published by [`start_wifi`](super::start_wifi)) to
 /// exist, since the facet can start before Wi-Fi is up, then spawns the accept
-/// loop (plus the mDNS responder when the entity carries an `MDns`).
+/// loop (plus the mDNS responder when the entity carries an [`MdnsAdvertiser`]).
 /// The future then holds the server open until `shutdown` resolves; ending it
 /// stops the embassy task, closing the listening socket and the responder.
 fn start_esp_server(
@@ -94,13 +94,13 @@ fn start_esp_server(
 			})
 			.await?;
 
-		// If the server entity also carries an `MDns` component, grab its hostname
+		// If the server entity also carries an `MdnsAdvertiser`, grab its hostname
 		// so the accept-loop spawn can also start the mDNS responder advertising
 		// `hostname.local`. `entity.get` errors when the component is absent, so a
 		// plain `HttpServer` (no mDNS) just yields `None`.
 		#[cfg(feature = "mdns")]
-		let mdns_hostname: Option<&'static str> = entity
-			.get::<super::mdns::MDns, &'static str>(|mdns| mdns.hostname)
+		let mdns_hostname: Option<SmolStr> = entity
+			.get::<MdnsAdvertiser, SmolStr>(|mdns| mdns.hostname.clone())
 			.await
 			.ok();
 
@@ -113,6 +113,8 @@ fn start_esp_server(
 		// accept loop from inside the window (we are on the embassy thread there).
 		loop {
 			let stop = stop.clone();
+			#[cfg(feature = "mdns")]
+			let mdns_hostname = mdns_hostname.clone();
 			let started = entity
 				.world()
 				.with(move |world: &mut World| {

@@ -58,8 +58,9 @@ fn run_benchmark() -> (health::MemSnapshot, health::MemSnapshot, u64, i64) {
 	// An IIFE so the script's completion value is the returned number.
 	const SCRIPT: &str = "(() => { let s = 0; for (let i = 0; i < 50; i++) { s += i * 2; } return s; })()";
 
-	// `new_esp` caps the stack-overflow guard to fit the esp stack.
-	let runtime = Runtime::new_esp().unwrap();
+	// the stack-overflow guard a scene's script gets, fitting the esp stack
+	let runtime = Runtime::new().unwrap();
+	runtime.set_max_stack_size(ScriptLimits::default().stack as usize);
 	let context = Context::full(&runtime).unwrap();
 	let after_engine = health::snapshot();
 

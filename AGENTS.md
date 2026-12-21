@@ -155,8 +155,8 @@ Dual-port ESP32-S3 DevKit, brought up and verified 2026-05. Day-to-day:
   read-only even without the rule, so `probe-rs list` succeeding does not by
   itself prove flashing will work.
 - **On-board addressable LED (WS2812) is on `GPIO48`**, driven over RMT. See
-  `examples/blinky.rs` (RGB hue fade) and `examples/led_scan.rs` (the GPIO
-  scanner that found it).
+  `examples/led/blinky.bsx` (RGB hue fade) and `examples/led/led_scan.rs` (the
+  GPIO scanner that found it).
 - **Two+ boards at once:** each appears in `probe-rs list` with its own serial;
   the `.cargo/config.toml` runner sets no `--probe`, so target one explicitly,
   e.g. `probe-rs run --probe 303a:1001:<SERIAL> --chip esp32s3 … <elf>`.

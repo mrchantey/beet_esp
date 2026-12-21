@@ -1,0 +1,4 @@
+<!-- On-board LED blinky: the board's WS2812 fading around the hue wheel. Runs
+     on push: `beet load examples/led/blinky.bsx`. -->
+<RequireCfg cfg="feature:beet_esp/led"/>
+<Ws2812Led {HueFade}/>

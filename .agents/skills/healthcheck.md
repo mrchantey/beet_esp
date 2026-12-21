@@ -115,19 +115,17 @@ main-task stack**, which the embassy executor and every bridge driver share.
 (Wi-Fi/BLE worker threads get their own heap-allocated stacks, so their cost
 shows up under the heap instead.)
 
-## Procedure: a per-example healthcheck
+## Procedure: a per-scene healthcheck
 
 1. **Source the toolchain** (every shell): `. ./esp-env.sh` (from the repo root)
-2. **Build lean** — only the features the example needs, so you're measuring the
-   real footprint, not a kitchen sink:
+2. **Build the firmware** with only the features the scene's `<RequireCfg/>` names, so you're measuring the real footprint, not a kitchen sink:
    ```shell
-   cargo build --release --no-default-features --features led --example blinky
+   cargo build --release
    ```
-3. **Flash + stream with a timeout** — `cargo run` never returns on its own
-   (it attaches the RTT monitor forever), so wrap it:
+3. **Flash + stream with a timeout**, pushing the scene once it is up. `cargo run` never returns on its own (it attaches the RTT monitor forever), so wrap it:
    ```shell
-   timeout -s INT 30s cargo run --release --no-default-features --features led \
-       --example blinky > /tmp/blinky.log 2>&1
+   timeout -s INT 30s cargo run --release > /tmp/blinky.log 2>&1 &
+   sleep 10 && beet load examples/led/blinky.bsx
    ```
    30 s captures ~13 reports (one per 2 s) — enough to see the heap go flat.
 4. **Read the trend**, not a single report:
@@ -150,22 +148,18 @@ Watch for: a non-zero `Δ since last` that recurs (leak), `Max usage` approachin
   section sizes.
 
 To answer the hard question, **combine everything that will ever run together**
-and measure, then compare against the silicon budget. `examples/kitchen_sink.rs`
-is exactly this: LED + Wi-Fi (client *and* server) + reflection-backed
-`world_serde`, all on one `World`, under `HealthPlugin`.
+and measure, then compare against the silicon budget. The default firmware with `examples/app/kitchen-sink.bsx` pushed is exactly this: LED + Wi-Fi (client *and* server) + the scene server's reflection, all on one `World`, under `HealthPlugin`.
 
 ### Step 1 — measure the combined working set
 
 ```shell
-cargo build --release --no-default-features --features led,wifi --example kitchen_sink
-timeout -s INT 40s cargo run --release --no-default-features --features led,wifi \
-    --example kitchen_sink > /tmp/ks.log 2>&1
+timeout -s INT 40s cargo run --release > /tmp/ks.log 2>&1 &
+sleep 10 && beet load examples/app/kitchen-sink.bsx; wait
 grep -nE "Max usage|Used:|stack: peak" /tmp/ks.log | tail
 ```
 
 This tells you the **peak heap** the combination actually needs (e.g. ~183 KB).
-Note: the heap bump in that example (`#[beet_esp::main(heap_size_kb = 176)]`)
-is required — the default 172 KB can't hold the combo (see "failure mode").
+A combination needing more than the firmware's heap raises its size on `src/main.rs`'s `#[beet_esp::main]` (see "failure mode").
 
 ### Step 2 — find the silicon budget (linker map)
 
@@ -193,7 +187,7 @@ instruction cache, IRAM startup code, and ROM-reserved — not yours.)
 
 ```shell
 SIZE=$(find ~/.rustup/toolchains/esp -name 'xtensa-esp-elf-size' | head -1)  # or: llvm-size
-ELF=/home/pete/.cargo_target/xtensa-esp32s3-none-elf/release/examples/kitchen_sink
+ELF=${CARGO_TARGET_DIR:-target}/xtensa-esp32s3-none-elf/release/beet_esp
 "$SIZE" -A "$ELF" | grep -E '\.data|\.bss|\.stack|\.dram2'
 ```
 

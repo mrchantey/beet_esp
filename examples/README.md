@@ -1,0 +1,39 @@
+# examples
+
+Every example is a scene, a hand-authored `.bsx` document pushed to a running firmware and loaded under its scene server's router, with no build step: edit a file and push it. The firmware itself is the scene `../firmware.bsx`, baked in and loaded on boot.
+
+```sh
+beet load examples/alvik/drive.bsx    # push a scene (--url=http://<device>:8337 targets the device)
+beet run dance-routine                # call a route a scene installed
+beet dump                             # print the device's current scene
+beet clear                            # despawn it and reset the hardware
+```
+
+Each scene opens with the `<RequireCfg/>` naming the firmware features it needs, so a push to a firmware lacking one is refused naming it. `just firmware <features>` builds a variant, ie `just firmware alvik,sockets`. A scene running on load carries `{RunOnReady}`, one reacting to an event `{RunOn<E>}`, and one installing a route `<RouteAction path="..">`, run with `beet run`.
+
+## Layout
+
+- `esp32/` the bare breakout: `led-script.bsx`, the on-board WS2812 driven by a script.
+- `led/` the on-board WS2812: `blinky.bsx`. `led_scan.rs` stays Rust, a GPIO diagnostic with no app.
+- `alvik/` the Arduino Alvik, on the `alvik` firmware:
+  - `blinky`, `drive`, `sensors`, `servo`, `wheels` and `touch-move` exercise one part of the robot each.
+  - `dance-routine`, `square-patrol`, `arc-test`, `spin-test`, `roomba` and `line-follower` install a behavior route.
+  - `script.bsx`, a controller scripted over the sensor snapshot, and `rc.bsx`, the `drive/:dir` and `led/:side/:state` routes.
+  - `perceive-act-body.bsx` and `-wss.bsx`, the robot as the perceive-act socket body over plain `ws` or pinned `wss`. The `alvik,sockets` firmware bakes the plain one in.
+- `app/` beet on the device: `behavior-tree`, `ecs-router` (scripted routes and a visit counter) and `kitchen-sink` (LED, routes and fetch together).
+- `net/` the network: `http-client`, `http-server`, `mdns-browser`, `mdns-server` and `socket-client`. `bluetooth-client.rs` stays Rust, the BLE driver itself.
+- `scripting/` QuickJS: `scripting` and `scripting-watchdog`. `scripting_bench.rs` stays Rust, a measurement a scene would distort.
+- `m5/` the M5Stack StickS3 probes, Rust.
+
+## Authoring scenes
+
+Scenes are authored from beet's own primitives: `<Sequence>`, `<Repeat>`, `<Parallel>` and `<Fallback>` for control flow, `<EndInDuration duration="50ms"/>` to wait, `<Log message=".." value=$entity:AlvikRobot/RobotPose/>` to log state bound by component, `<Fetch url=".."/>` for a request, `<SetDrive linear=60.0 angular=0.0/>` for the robot's velocity.
+
+The firmware adds its own leaves and pieces, each reflectable:
+
+- `src/alvik/actions.rs`: `<SetLed>`, `<SetWheels>`, `<SetServo>`, `<Rotate>`, `<LineFollowStep>` and `<RoombaStep>`.
+- `src/alvik/routes.rs`: the `{DriveHandler}` and `{LedHandler}` route handlers.
+- `src/scene.rs` and `src/alvik/scenes.rs`: the `<RouteAction>` binder and the `<LedScript>` and `<AlvikScript>` JavaScript leaves.
+- `src/extra/`: one-off pieces, the `{CountVisit}` counter, the `{GreetEcho}` socket greeter and the perceive-act body.
+
+The firmware dev loop, `build`, `flash`, `monitor` and `socket-server`, is `../infra/`, each a `<Command>` that `../main.bsx` runs as an `{ExchangeSequence}` route.

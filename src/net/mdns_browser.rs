@@ -108,7 +108,7 @@ static PACKETS: Queue<UdpPacket, 8> = Queue::new();
 /// that starts an embassy [`browser_task`] for each [`MdnsBrowser`] entity once
 /// Wi-Fi is up.
 pub(crate) fn mdns_browser_plugin(app: &mut App) {
-	app.add_plugins(MdnsBrowserPlugin)
+	app.install_types::<MdnsBrowserPlugin>()
 		.add_systems(Update, (start_pending_browsers, drain_browser_packets));
 }
 

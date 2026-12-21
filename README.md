@@ -9,8 +9,11 @@ targeting the **ESP32-S3** (Xtensa).
 ## Quickstart
 
 ```sh
-. ./esp-env.sh && cargo run --example blinky
+. ./esp-env.sh && cargo run --release        # flash the firmware, its entry `firmware.bsx`
+beet load examples/led/blinky.bsx             # push a scene to it
 ```
+
+Every example is a scene in `examples/<group>/`, pushed to the running firmware rather than built, see `examples/README.md`.
 
 
 ## Stack

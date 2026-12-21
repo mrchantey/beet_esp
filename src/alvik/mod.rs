@@ -3,12 +3,13 @@
 //!
 //! Add [`AlvikPlugin`](plugin::AlvikPlugin) (after
 //! [`Esp32Plugin`](crate::esp32_plugin)); it claims UART1 and the STM32 control
-//! GPIOs, runs the bring-up handshake on an embassy task, installs the per-frame
-//! transport systems, and spawns the robot entity tree. Apps then read sensor
-//! components and write command components (`WheelTarget`, the robot's commanded
-//! `DifferentialDrive`, `Servo`, `LedColor`); the systems carry
-//! them to and from the wire. To run
-//! logic when the robot appears, add an observer on `On<Add<AlvikRobot>>`.
+//! GPIOs, runs the bring-up handshake on an embassy task and installs the
+//! per-frame transport systems. The robot entity tree is the firmware entry's,
+//! authored as `<Alvik>` ([`scenes`]). Scenes then read sensor components and
+//! write command components (`WheelTarget`, the robot's commanded
+//! `DifferentialDrive`, `Servo`, `LedColor`), mostly through the leaves in
+//! [`actions`]; the systems carry them to and from the wire. To run logic when
+//! the robot appears, add an observer on `On<Add<AlvikRobot>>`.
 //!
 //! The wire protocol (ucPack framing, command/status codes) lives in
 //! [`ucpack`] and [`protocol`]; see `agent/plans/alvik-plan.md` for the decode.
@@ -31,7 +32,7 @@
 //! `probe-rs`, unchanged from any other ESP32-S3 target):
 //!
 //! ```shell
-//! cargo run --release --no-default-features --features alvik --example alvik-sensors
+//! cargo run --release --features alvik
 //! ```
 //!
 //! ## First flash of a fresh Nano ESP32 (one time only)
@@ -52,7 +53,7 @@
 //!
 //!    ```shell
 //!    espflash flash --chip esp32s3 --port /dev/ttyACM0 \
-//!        target/xtensa-esp32s3-none-elf/release/examples/alvik-sensors
+//!        target/xtensa-esp32s3-none-elf/release/beet_esp
 //!    ```
 //!
 //! 3. Done. The board now has a valid bootloader and our firmware keeps the

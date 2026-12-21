@@ -1,0 +1,14 @@
+<!-- Scripting watchdog: a bounded script completes inside its budget, then a
+     runaway `while (true) {}` is cut off at its 2s `ScriptLimits` timeout. The
+     timeout raises through the firmware's error handler, which logs it and
+     returns the hardware to rest while the firmware runs on. Runs on push:
+     `beet load examples/scripting/scripting-watchdog.bsx`. -->
+<RequireCfg cfg="feature:beet_esp/quickjs && feature:beet_esp/router"/>
+<Sequence {RunOnReady}>
+	<script bx:run {ScriptConfig{limits:ScriptLimits{timeout:"5s"}}}>
+		let sum = 0;
+		for (let i = 0; i < 10000; i++) { sum += i; }
+		console.log("bounded script:", sum);
+	</script>
+	<script bx:run {ScriptConfig{limits:ScriptLimits{timeout:"2s"}}}>while (true) {}</script>
+</Sequence>

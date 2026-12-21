@@ -1,0 +1,13 @@
+<!-- Alvik touch and motion: each reaction runs when its event fires, through
+     `RunOn<E>`. A touch logs the buttons and lights both LEDs blue; a shake,
+     lift, drop or tilt logs itself. Load with
+     `beet load examples/alvik/touch-move.bsx`, then press and move the robot. -->
+<RequireCfg cfg="feature:beet_esp/alvik"/>
+<Sequence {RunOn<TouchPressed>}>
+	<Log message="touch" value=$entity:AlvikRobot/TouchValue/>
+	<SetLed color="#0000ff"/>
+</Sequence>
+<Log message="motion: shaken" {RunOn<Shaken>}/>
+<Log message="motion: lifted" {RunOn<Lifted>}/>
+<Log message="motion: dropped" {RunOn<Dropped>}/>
+<Log message="motion: tilted" {RunOn<Tilted>} value=$entity:AlvikRobot/Orientation/>

@@ -241,3 +241,45 @@ impl Decoder {
 		self.len -= n;
 	}
 }
+
+#[cfg(test)]
+mod test {
+	use super::*;
+	use beet::prelude::*;
+
+	/// `X` 'K' frames as START LEN CODE PAYLOAD END CRC.
+	#[beet::test]
+	fn frames_a_command() {
+		let mut enc = Encoder::new();
+		let frame = enc.c1b(b'X', b'K').to_vec();
+		frame[0].xpect_eq(0x41);
+		frame[1].xpect_eq(2);
+		frame[2].xpect_eq(b'X');
+		frame[4].xpect_eq(0x23);
+		frame[5].xpect_eq(crc8(&[b'X', b'K']));
+	}
+
+	#[beet::test]
+	fn round_trips_floats() {
+		let mut enc = Encoder::new();
+		let mut dec = Decoder::new();
+		dec.extend(enc.c2f(b'V', 1.5, -2.5));
+		let frame = dec.pop().unwrap();
+		frame.code.xpect_eq(b'V');
+		frame.f32(0).xpect_eq(1.5);
+		frame.f32(4).xpect_eq(-2.5);
+		dec.pop().is_none().xpect_true();
+	}
+
+	/// Leading garbage, a false START byte among it, is skipped.
+	#[beet::test]
+	fn resyncs_past_garbage() {
+		let mut enc = Encoder::new();
+		let mut dec = Decoder::new();
+		dec.extend(&[0x00, 0x41, 0xFF, 0x12]);
+		dec.extend(enc.c1b(b'b', 7));
+		let frame = dec.pop().unwrap();
+		frame.code.xpect_eq(b'b');
+		frame.u8(0).xpect_eq(7);
+	}
+}

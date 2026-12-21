@@ -85,8 +85,9 @@ $SF -b 9600 -S 0x08000000:$(stat -c%s "$FW") -r /tmp/rb.bin $TTY && cmp "$FW" /t
 
 # 6. restore our app — `cargo run` (probe-rs) is fine here, it only resets the
 #    STM32 (BOOT0 low) into the freshly-flashed carrier firmware and shows RTT.
-cargo run --release --no-default-features --features device,alvik --example alvik-sensors
-# confirm: `alvik: firmware (M, m, p) ...` and streaming LINE/COLOR/TOF/IMU lines.
+cargo run --release --features alvik
+# then, from another shell, `beet load examples/alvik/sensors.bsx`, and confirm
+# `alvik: firmware (M, m, p) ...` and the streaming line, color, tof and imu logs.
 ```
 
 ## Gotchas

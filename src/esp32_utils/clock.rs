@@ -366,6 +366,8 @@ fn ntp_timestamp(unix: Duration) -> [u8; 8] {
 	stamp
 }
 
+/// The SNTP wire format. The sync itself is proven end to end on a board by
+/// `net::box_client`'s `keeps_time_from_the_box`.
 #[cfg(test)]
 mod test {
 	use super::*;

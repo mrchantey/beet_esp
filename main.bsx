@@ -8,14 +8,14 @@ Two kinds of verb:
     HTTP. `--url=http://<device>:8337` points them at the device. Wired from the `beet` binary's scene-management
     capabilities (this repo's `just install-cli`).
 
-        beet load templates/alvik/dance-routine.bsx   # push a scene to the device
+        beet load examples/alvik/dance-routine.bsx   # push a scene to the device
         beet run dance-routine                        # call a route the scene installed
         beet dump                                     # print the device's current scene
         beet clear                                    # despawn the scene + reset hardware
         beet reset                                    # return the hardware to rest
 
   - firmware lifecycle (build/flash/monitor): run the reusable `<Command>`
-    workflows in `templates/infra/` as `{ExchangeSequence}` routes. `flash` is
+    workflows in `infra/` as `{ExchangeSequence}` routes. `flash` is
     followed by `monitor`, so a flash drops straight into the RTT log stream.
 
         beet build      # compile the Alvik firmware
@@ -77,17 +77,17 @@ forwards the rest to the device route it fires.
 	<SceneClear/>
 	<SceneReset/>
 	<Route path="build" {ExchangeSequence}>
-		<Instance document="templates/infra/build.bsx"/>
+		<Instance document="infra/build.bsx"/>
 	</Route>
 	<Route path="flash" {ExchangeSequence}>
-		<Instance document="templates/infra/flash.bsx"/>
-		<Instance document="templates/infra/monitor.bsx"/>
+		<Instance document="infra/flash.bsx"/>
+		<Instance document="infra/monitor.bsx"/>
 	</Route>
 	<Route path="monitor" {ExchangeSequence}>
-		<Instance document="templates/infra/monitor.bsx"/>
+		<Instance document="infra/monitor.bsx"/>
 	</Route>
 	<Route path="socket-server" {ExchangeSequence}>
-		<Instance document="templates/infra/socket-server.bsx"/>
+		<Instance document="infra/socket-server.bsx"/>
 	</Route>
 	<Route path="board/secrets/station" {ExchangeSequence}>
 		<Command exe="scripts/board.sh" args=["secrets", "station"] {OutcomeOverload}/>

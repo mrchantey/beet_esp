@@ -1,0 +1,5 @@
+<!-- mDNS browser: discovers the HTTP servers on the LAN (`_http._tcp.local`),
+     logging each as it is found and as it leaves. Runs on push:
+     `beet load examples/net/mdns-browser.bsx`. -->
+<RequireCfg cfg="feature:beet_esp/mdns && feature:beet_esp/router"/>
+<MdnsBrowser/>

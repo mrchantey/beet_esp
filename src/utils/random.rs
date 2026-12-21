@@ -73,3 +73,17 @@ impl rand_core::RngCore for EspRng {
 }
 #[cfg(feature = "tls")]
 impl rand_core::CryptoRng for EspRng {}
+
+#[cfg(test)]
+mod test {
+	/// The hardware RNG answers getrandom, so beet's entropy-seeded sources
+	/// work on-device.
+	#[beet::test]
+	fn getrandom_reads_the_hardware_rng() {
+		let mut first = [0u8; 16];
+		let mut second = [0u8; 16];
+		getrandom::fill(&mut first).unwrap();
+		getrandom::fill(&mut second).unwrap();
+		assert_ne!(first, second);
+	}
+}

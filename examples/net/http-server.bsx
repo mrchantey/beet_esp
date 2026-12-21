@@ -1,0 +1,6 @@
+<!-- HTTP server: a visit counter served under the firmware's own server, each
+     request counted on the route's entity. Push with
+     `beet load examples/net/http-server.bsx`, then
+     `curl http://<device>:8337/visit`. -->
+<RequireCfg cfg="feature:beet_esp/router"/>
+<Route path="visit" {CountVisit}/>

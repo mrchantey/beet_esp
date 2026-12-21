@@ -1,0 +1,43 @@
+<!--
+beet_esp's firmware entry: the boot tree `src/main.rs` bakes into the binary
+and loads on boot (`BakedEntry`), so the firmware itself is a scene and its
+Rust is only the runtime (`EspRuntimePlugin`). Each board and feature variant
+is a `bx:cfg` branch, pruned from a build lacking it.
+
+The scene server is the device's bootstrap API: `/scene` stores the one pushed
+scene and `/reset` returns the hardware to rest, both from `<SceneServer/>`. A
+`beet load` parents the pushed scene under the server's router and replaces
+whichever `{BeetSceneRoot}` is there, so the default body below is a
+convenience a push swaps out, never a lock-in.
+
+On the Alvik the robot is the root and the server one of its children, so a
+pushed behavior resolves its agent to the robot by root-ancestor fallback, and
+a binding like `$entity:AlvikRobot/RobotPose` finds it by component.
+-->
+<Alvik bx:cfg="feature:beet_esp/alvik">
+	<AlvikLed side="Left"/>
+	<AlvikLed side="Right"/>
+	<HttpServer {CallOnReady}>
+		<Router {RequestLogger}>
+			<SceneServer/>
+			<!-- the perceive-act body, dialling the agent the build's
+			     BEET_SOCKET_SERVER names over plain ws, see
+			     examples/alvik/perceive-act-body.bsx -->
+			<Entity bx:cfg="feature:beet_esp/sockets" {BeetSceneRoot}>
+				<AgentSocket>
+					<Route path="whoami" {WhoAmi}/>
+					<Route path="drive" {DriveForDurationAction}/>
+				</AgentSocket>
+			</Entity>
+		</Router>
+	</HttpServer>
+</Alvik>
+<!-- a bare ESP32 breakout: the on-board WS2812 and the scene server -->
+<Entity bx:cfg="!feature:beet_esp/alvik">
+	<Ws2812Led/>
+	<HttpServer {CallOnReady}>
+		<Router {RequestLogger}>
+			<SceneServer/>
+		</Router>
+	</HttpServer>
+</Entity>

@@ -1,0 +1,14 @@
+<!-- HTTP client: GET example.com every ten seconds and log the status, a
+     failure logged rather than ending the loop. Runs on push:
+     `beet load examples/net/http-client.bsx`. -->
+<RequireCfg cfg="feature:beet_esp/router"/>
+<Repeat {RunOnReady}><Sequence>
+	<Fallback>
+		<Sequence>
+			<Fetch bx:ref="example" url="http://example.com"/>
+			<Log message="GET example.com" value=$entity:example/Response.parts.status/>
+		</Sequence>
+		<Log message="GET example.com failed"/>
+	</Fallback>
+	<EndInDuration duration="10s"/>
+</Sequence></Repeat>

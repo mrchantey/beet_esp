@@ -74,15 +74,20 @@ impl Plugin for EspScenePlugin {
 	}
 }
 
-/// Generic [`ResetScene`] handler: turn every LED off. Domain plugins add their
-/// own observers to stop their actuators (the Alvik its motors).
+/// Generic [`ResetScene`] handler: turn every LED off and stop its fade.
+/// Domain plugins add their own observers to stop their actuators (the Alvik
+/// its motors).
 #[cfg(feature = "led")]
 pub fn reset_leds(
 	_ev: On<ResetScene>,
-	mut leds: Query<&mut crate::utils::led::LedColor>,
+	mut leds: Query<(Entity, &mut crate::utils::led::LedColor)>,
+	mut commands: Commands,
 ) {
-	for mut color in &mut leds {
+	for (entity, mut color) in &mut leds {
 		color.0 = Color::BLACK;
+		commands
+			.entity(entity)
+			.try_remove::<crate::utils::led::HueFade>();
 	}
 }
 

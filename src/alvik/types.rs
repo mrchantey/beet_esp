@@ -2,10 +2,14 @@
 //! [`Side`], the decoded [`TouchButton`] / [`TiltAxis`] enums, and the
 //! [`EdgeState`] the event detector keeps between frames.
 
+use beet::prelude::*;
+
 /// Which wheel a per-wheel command addresses. The discriminant is the wire
 /// label byte the STM32 expects.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Reflect)]
+#[reflect(Default)]
 pub enum Side {
+	#[default]
 	Left,
 	Right,
 }
@@ -21,7 +25,7 @@ impl Side {
 }
 
 /// A touch button, as decoded from the `t` bitmask.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect)]
 pub enum TouchButton {
 	Ok,
 	Cancel,
@@ -33,7 +37,7 @@ pub enum TouchButton {
 }
 
 /// A tilt axis, as decoded from the `m` bitmask.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect)]
 pub enum TiltAxis {
 	X,
 	NegX,

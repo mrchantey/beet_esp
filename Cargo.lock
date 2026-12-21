@@ -681,7 +681,6 @@ dependencies = [
  "esp-radio",
  "esp-rtos",
  "esp-storage",
- "extend",
  "futures-core",
  "getrandom 0.3.4",
  "linkme",
@@ -809,6 +808,7 @@ dependencies = [
  "variadics_please",
  "wasm-bindgen",
  "web-sys",
+ "zeno",
 ]
 
 [[package]]

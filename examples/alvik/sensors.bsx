@@ -1,0 +1,15 @@
+<!-- Alvik sensors: the robot's full sensor set logged every half second, each
+     bound to the robot by component. Runs on push:
+     `beet load examples/alvik/sensors.bsx`. -->
+<RequireCfg cfg="feature:beet_esp/alvik"/>
+<Repeat {RunOnReady}><Sequence>
+	<Log message="connected" value=$entity:AlvikRobot/Connected/>
+	<Log message="line" value=$entity:AlvikRobot/LineSensors/>
+	<Log message="color" value=$entity:AlvikRobot/ColorSensor/>
+	<Log message="tof" value=$entity:AlvikRobot/Tof/>
+	<Log message="imu" value=$entity:AlvikRobot/Imu/>
+	<Log message="orientation" value=$entity:AlvikRobot/Orientation/>
+	<Log message="battery" value=$entity:AlvikRobot/BatterState/>
+	<Log message="touch" value=$entity:AlvikRobot/TouchValue/>
+	<EndInDuration duration="500ms"/>
+</Sequence></Repeat>

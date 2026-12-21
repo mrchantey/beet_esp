@@ -1,0 +1,8 @@
+<!-- Alvik blinky: both RGB UI LEDs fade around the hue wheel, the right half a
+     turn ahead so the two stay complementary. Runs on push:
+     `beet load examples/alvik/blinky.bsx`. -->
+<RequireCfg cfg="feature:beet_esp/alvik"/>
+<Sequence {RunOnReady}>
+	<SetLed side=Left fade=HueFade{hue:0.0, step:1.5}/>
+	<SetLed side=Right fade=HueFade{hue:180.0, step:1.5}/>
+</Sequence>

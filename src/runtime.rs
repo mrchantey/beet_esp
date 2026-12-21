@@ -1,0 +1,129 @@
+//! The firmware runtime: every capability plugin the build's features turn on,
+//! so a binary is this plugin plus its baked entry.
+
+use crate::prelude::*;
+use beet::prelude::*;
+
+/// Adds the chip bring-up and each capability plugin the enabled features
+/// allow: Wi-Fi with the `.env` static IP, the router and scene server, the
+/// on-board LED or the Alvik, scripting's registrations and the
+/// [`extra`](crate::extra) pieces. What runs is the entry's: pair it with a
+/// [`BakedEntry`], as `src/main.rs` does with `firmware.bsx`.
+///
+/// Its runner never returns, so it needs a board; see
+/// [`#[beet_esp::main]`](crate::main).
+pub struct EspRuntimePlugin;
+
+impl Plugin for EspRuntimePlugin {
+	fn build(&self, app: &mut App) {
+		app.add_plugins((Esp32Plugin, HealthPlugin));
+		// a static IPv4 from `WIFI_STATIC_IP`, so a controller reaches the
+		// device at a fixed address with no lookup
+		#[cfg(feature = "wifi")]
+		app.add_plugins(WifiPlugin::default().with_env_static_ip());
+		// the scene server and the `$entity` and `$res` bindings a scene binds by
+		#[cfg(feature = "router")]
+		app.add_plugins((RouterPlugin, EspScenePlugin))
+			.install_types::<RecordPlugin>();
+		#[cfg(feature = "led")]
+		app.install_types::<LedPlugin>();
+		#[cfg(feature = "alvik")]
+		app.add_plugins(AlvikPlugin);
+		#[cfg(feature = "action")]
+		app.add_plugins(ExtraPlugin);
+	}
+}
+
+/// Each example scene and the firmware's baked entry load under the
+/// firmware's own registrations, the scenes in the build their
+/// `<RequireCfg/>` names. On device, through `just test`.
+#[cfg(test)]
+mod test {
+	use crate::prelude::*;
+	use beet::prelude::*;
+
+	/// `markup` loaded inert under [`EspRuntimePlugin`], failing on any tag
+	/// or spread it does not register.
+	fn check(markup: &str) {
+		let mut app = App::new();
+		app.add_plugins(EspRuntimePlugin);
+		BsxParser::spawn_checked(app.world_mut(), markup).unwrap();
+		app.world_mut().flush();
+	}
+
+	/// [`check`] each scene named, relative to `examples/`.
+	macro_rules! check_examples {
+		($($path:literal),* $(,)?) => {
+			$(check(include_str!(concat!("../examples/", $path)));)*
+		};
+	}
+
+	/// The firmware binary always builds with `router`.
+	#[cfg(feature = "router")]
+	#[beet::test]
+	fn firmware_loads() { check(include_str!("../firmware.bsx")); }
+
+	/// The proxy box's entry, under the box's own proxy registrations.
+	#[cfg(all(feature = "proxy", feature = "router"))]
+	#[beet::test]
+	fn proxy_box_loads() {
+		let mut app = App::new();
+		app.add_plugins((EspRuntimePlugin, EspProxyPlugin));
+		BsxParser::spawn_checked(
+			app.world_mut(),
+			include_str!("../proxy-box.bsx"),
+		)
+		.unwrap();
+		app.world_mut().flush();
+	}
+
+	#[beet::test]
+	fn examples_load() {
+		#[cfg(feature = "action")]
+		check_examples!("app/behavior-tree.bsx");
+		#[cfg(feature = "led")]
+		check_examples!("led/blinky.bsx");
+		#[cfg(feature = "router")]
+		check_examples!("net/http-client.bsx", "net/http-server.bsx");
+		#[cfg(all(feature = "led", feature = "router"))]
+		check_examples!("app/kitchen-sink.bsx");
+		#[cfg(all(feature = "quickjs", feature = "router"))]
+		check_examples!(
+			"app/ecs-router.bsx",
+			"scripting/scripting.bsx",
+			"scripting/scripting-watchdog.bsx",
+		);
+		#[cfg(all(feature = "led", feature = "quickjs", feature = "router"))]
+		check_examples!("esp32/led-script.bsx");
+		#[cfg(all(feature = "mdns", feature = "router"))]
+		check_examples!("net/mdns-browser.bsx", "net/mdns-server.bsx");
+		#[cfg(all(feature = "sockets", feature = "router"))]
+		check_examples!("net/socket-client.bsx");
+	}
+
+	#[cfg(all(feature = "alvik", feature = "router"))]
+	#[beet::test]
+	fn alvik_examples_load() {
+		check_examples!(
+			"alvik/arc-test.bsx",
+			"alvik/blinky.bsx",
+			"alvik/dance-routine.bsx",
+			"alvik/drive.bsx",
+			"alvik/line-follower.bsx",
+			"alvik/rc.bsx",
+			"alvik/roomba.bsx",
+			"alvik/sensors.bsx",
+			"alvik/servo.bsx",
+			"alvik/spin-test.bsx",
+			"alvik/square-patrol.bsx",
+			"alvik/touch-move.bsx",
+			"alvik/wheels.bsx",
+		);
+		#[cfg(feature = "quickjs")]
+		check_examples!("alvik/script.bsx");
+		#[cfg(feature = "sockets")]
+		check_examples!("alvik/perceive-act-body.bsx");
+		#[cfg(all(feature = "sockets", feature = "secure"))]
+		check_examples!("alvik/perceive-act-body-wss.bsx");
+	}
+}

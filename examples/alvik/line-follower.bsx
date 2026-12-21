@@ -1,0 +1,13 @@
+<!-- Alvik line follower: a proportional step every 50ms, steering the wheels by
+     the line sensors' weighted centroid and tinting the LEDs green when centered,
+     red when steering hard. Its gains are fields, ie
+     `<LineFollowStep base_rpm=30.0 kp=20.0 max_rpm=60.0/>`.
+     Push with `beet load examples/alvik/line-follower.bsx`, run with
+     `beet run line-follower`. -->
+<RequireCfg cfg="feature:beet_esp/alvik"/>
+<RouteAction path="line-follower">
+	<Repeat><Sequence>
+		<LineFollowStep/>
+		<EndInDuration duration="50ms"/>
+	</Sequence></Repeat>
+</RouteAction>

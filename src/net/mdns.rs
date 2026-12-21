@@ -58,24 +58,6 @@ const LOCAL_SUFFIX: &str = ".local";
 /// How long the resolver waits for an `A` answer before giving up.
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// beet component: when present on an [`HttpServer`](beet::prelude::HttpServer)
-/// entity, the server's accept loop also starts the mDNS responder advertising
-/// `hostname.local` at the device's IPv4.
-///
-/// The `hostname` is the bare label, without the `.local` suffix (e.g.
-/// `"beet-esp"` advertises `beet-esp.local`).
-#[derive(Component, Clone, Debug)]
-pub struct MDns {
-	/// The bare hostname label to advertise, e.g. `"beet-esp"` for
-	/// `beet-esp.local`.
-	pub hostname: &'static str,
-}
-
-impl MDns {
-	/// Advertise `hostname.local`.
-	pub fn new(hostname: &'static str) -> Self { Self { hostname } }
-}
-
 /// Resolver bridge: the HTTP client hands a bare `.local`-stripped hostname across
 /// and awaits the resolved [`Ipv4Address`] (or `None` on timeout / no answer). One
 /// in flight at a time, matching the single-socket design.
@@ -104,10 +86,11 @@ pub(crate) async fn resolve(host: &str) -> Option<Ipv4Address> {
 /// The single mDNS task: owns the multicast socket, answers inbound `A` queries
 /// for `hostname.local` (responder), and services resolver jobs (resolver).
 ///
-/// Spawned by the server accept loop when an [`MDns`] component is present. Joins
+/// Spawned by the server accept loop when an [`MdnsAdvertiser`] rides the server. Joins
 /// the multicast group, then loops selecting between an inbound packet and a
 /// pending resolver job.
-pub(crate) async fn mdns_task(stack: Stack<'static>, hostname: &'static str) {
+pub(crate) async fn mdns_task(stack: Stack<'static>, hostname: SmolStr) {
+	let hostname = hostname.as_str();
 	stack.wait_config_up().await;
 
 	if let Err(e) =
@@ -195,7 +178,7 @@ async fn do_resolve(
 	group: IpEndpoint,
 	label: &str,
 	recv: &mut [u8],
-	hostname: &'static str,
+	hostname: &str,
 	stack: Stack<'static>,
 ) -> Option<Ipv4Address> {
 	let mut query = [0u8; 256];
@@ -252,7 +235,7 @@ async fn handle_inbound(
 	group: IpEndpoint,
 	pkt: &[u8],
 	_from: IpEndpoint,
-	hostname: &'static str,
+	hostname: &str,
 	stack: Stack<'static>,
 ) {
 	if !is_query_for(pkt, hostname) {

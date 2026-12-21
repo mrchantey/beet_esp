@@ -26,8 +26,6 @@ pub mod prelude {
 	#[cfg(all(feature = "led", feature = "quickjs"))]
 	pub use super::led_step::*;
 	#[cfg(feature = "quickjs")]
-	pub use super::quickjs::RuntimeEspExt;
-	#[cfg(feature = "quickjs")]
 	pub use super::quickjs::install_console;
 	#[cfg(feature = "scripting")]
 	pub use super::script_state::*;

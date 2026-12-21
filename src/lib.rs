@@ -72,10 +72,13 @@ pub mod utils;
 pub mod net;
 #[cfg(feature = "router")]
 pub mod scene;
-// Composable capabilities a loaded scene wires on top of the hardware + transport
-// layers, eg the perceive-act body (Alvik + the socket exchange back to the agent).
-#[cfg(all(feature = "alvik", feature = "sockets"))]
+// One-off capabilities a pushed scene composes, ie the visit counter or the
+// perceive-act body.
+#[cfg(feature = "action")]
 pub mod extra;
+// The firmware runtime a binary pairs with its baked entry.
+#[cfg(feature = "device")]
+pub mod runtime;
 
 pub mod prelude {
 	#[cfg(feature = "alvik")]
@@ -86,10 +89,12 @@ pub mod prelude {
 	pub use crate::esp32_plugin::*;
 	#[cfg(feature = "device")]
 	pub use crate::esp32_utils::prelude::*;
-	#[cfg(all(feature = "alvik", feature = "sockets"))]
+	#[cfg(feature = "action")]
 	pub use crate::extra::prelude::*;
 	#[cfg(feature = "device")]
 	pub use crate::main;
+	#[cfg(feature = "device")]
+	pub use crate::runtime::*;
 	#[cfg(feature = "router")]
 	pub use crate::scene::prelude::*;
 	// Empty unless the scripting layer is enabled; gate to avoid an unused glob.

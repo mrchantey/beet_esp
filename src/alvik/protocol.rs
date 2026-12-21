@@ -246,3 +246,42 @@ impl Status {
 		Some(status)
 	}
 }
+
+#[cfg(test)]
+mod test {
+	use super::*;
+	// the wire command, not the bevy trait the prelude brings
+	use super::Command;
+	use crate::alvik::ucpack::Decoder;
+	use beet::prelude::*;
+
+	/// Status decoding shares its wire codes with the encoder.
+	#[beet::test]
+	fn decodes_wheel_speeds() {
+		let mut enc = Encoder::new();
+		let mut dec = Decoder::new();
+		dec.extend(enc.c2f(b'j', 12.0, -12.0));
+		let Some(Status::WheelSpeeds { left, right }) =
+			Status::decode(&dec.pop().unwrap())
+		else {
+			panic!("expected wheel speeds");
+		};
+		left.as_rpm().xpect_close(12.0);
+		right.as_rpm().xpect_close(-12.0);
+	}
+
+	/// A per-wheel speed frames as `W` <label> 'V' <rpm>.
+	#[beet::test]
+	fn frames_a_wheel_speed() {
+		let mut enc = Encoder::new();
+		let frame = Command::WheelSpeed {
+			wheel: Side::Right,
+			speed: AngularVelocity::from_rpm(20.0),
+		}
+		.encode(&mut enc)
+		.to_vec();
+		frame[2].xpect_eq(b'W');
+		frame[3].xpect_eq(b'R');
+		frame[4].xpect_eq(b'V');
+	}
+}

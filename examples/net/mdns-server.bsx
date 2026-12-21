@@ -1,0 +1,26 @@
+<!-- mDNS server: a second server on :8080 advertised as `beet-esp.local`, its
+     visit counter at `/`, beside a fetch of a `.local` peer every four seconds,
+     which exercises the resolver and is harmless if no peer answers. Push with
+     `beet load examples/net/mdns-server.bsx`, then from the same LAN:
+
+         ping beet-esp.local
+         curl http://beet-esp.local:8080/
+
+     Publish the peer with `avahi-publish -a beetpeer-test.local <ip>` beside a
+     `python3 -m http.server 8080`. -->
+<RequireCfg cfg="feature:beet_esp/mdns && feature:beet_esp/router"/>
+<HttpServer port=8080 {(CallOnReady, MdnsAdvertiser{hostname:"beet-esp"})}>
+	<Router>
+		<Route path="" {CountVisit}/>
+	</Router>
+</HttpServer>
+<Repeat {RunOnReady}><Sequence>
+	<Fallback>
+		<Sequence>
+			<Fetch bx:ref="peer" url="http://beetpeer-test.local:8080/"/>
+			<Log message="resolver probe" value=$entity:peer/Response.parts.status/>
+		</Sequence>
+		<Log message="resolver probe failed"/>
+	</Fallback>
+	<EndInDuration duration="4s"/>
+</Sequence></Repeat>

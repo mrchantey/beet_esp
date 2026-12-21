@@ -1,8 +1,9 @@
 //! Touch and motion edge events, the ECS-native form of the upstream
 //! callback registry. [`detect_events`] compares the previous and current
 //! [`TouchValue`] / [`MotionValue`] bitmasks each frame and `trigger`s an
-//! observer event on each rising (or, for a drop, falling) edge. Users add
-//! observers instead of registering callbacks.
+//! observer event on each rising (or, for a drop, falling) edge. A scene reacts
+//! to one with [`RunOn`], ie `<Sequence {RunOn<Shaken>}>`, each event installed
+//! by [`AlvikScenePlugin`](super::scenes::AlvikScenePlugin).
 
 use crate::alvik::components::AlvikRobot;
 use crate::alvik::components::MotionValue;
@@ -33,23 +34,23 @@ const MOTION_TILT_Z: u8 = 0b0100_0000;
 pub(crate) const MOTION_TILT_NEG_Z: u8 = 0b1000_0000;
 
 /// A touch button was just pressed.
-#[derive(Event, Debug, Clone, Copy)]
+#[derive(Event, Debug, Clone, Copy, Reflect)]
 pub struct TouchPressed(pub TouchButton);
 
 /// The robot was just shaken.
-#[derive(Event, Debug, Clone, Copy)]
+#[derive(Event, Debug, Clone, Copy, Reflect)]
 pub struct Shaken;
 
 /// The robot was just lifted off the ground.
-#[derive(Event, Debug, Clone, Copy)]
+#[derive(Event, Debug, Clone, Copy, Reflect)]
 pub struct Lifted;
 
 /// The robot was just set back down.
-#[derive(Event, Debug, Clone, Copy)]
+#[derive(Event, Debug, Clone, Copy, Reflect)]
 pub struct Dropped;
 
 /// The robot was just tilted onto an axis.
-#[derive(Event, Debug, Clone, Copy)]
+#[derive(Event, Debug, Clone, Copy, Reflect)]
 pub struct Tilted(pub TiltAxis);
 
 /// True if `mask` is newly set going from `prev` to `next`.

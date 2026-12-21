@@ -1,0 +1,25 @@
+<!-- Alvik drive: a manoeuvre every four seconds (forward, arc, spin, stop then a
+     90 degree turn by the robot's own controller), beside a pose log once a
+     second. Runs on push: `beet load examples/alvik/drive.bsx`. -->
+<RequireCfg cfg="feature:beet_esp/alvik"/>
+<Parallel {RunOnReady}>
+	<Repeat><Sequence>
+		<Log message="drive: forward"/>
+		<SetDrive linear=50.0 angular=0.0/>
+		<EndInDuration duration="4s"/>
+		<Log message="drive: arc"/>
+		<SetDrive linear=40.0 angular=45.0/>
+		<EndInDuration duration="4s"/>
+		<Log message="drive: spin in place"/>
+		<SetDrive linear=0.0 angular=90.0/>
+		<EndInDuration duration="4s"/>
+		<Log message="drive: stop, then rotate 90 deg"/>
+		<SetDrive linear=0.0 angular=0.0/>
+		<Rotate degrees=90.0/>
+		<EndInDuration duration="4s"/>
+	</Sequence></Repeat>
+	<Repeat><Sequence>
+		<Log message="pose" value=$entity:AlvikRobot/RobotPose/>
+		<EndInDuration duration="1s"/>
+	</Sequence></Repeat>
+</Parallel>
