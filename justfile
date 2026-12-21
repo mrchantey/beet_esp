@@ -96,6 +96,7 @@ check-all:
 	gate build --no-default-features --features clock --example clock
 	gate build --no-default-features --features device,alvik --example alvik-codec-selftest --example alvik-blinky --example alvik-wheels --example alvik-drive --example alvik-servo --example alvik-sensors --example alvik-line-follower --example alvik-touch-move
 	gate build --no-default-features --features device,alvik,router,wifi --example alvik-rc
+	gate build --no-default-features --features device --example sticks3_hello --example raster_tiny_skia --example raster_zeno
 	gate build --no-default-features --features device,quickjs --example scripting --example scripting_watchdog --example scripting_bench
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features --features led,alvik,router
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features

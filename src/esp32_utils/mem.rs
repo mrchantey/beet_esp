@@ -183,6 +183,12 @@ unsafe fn init_mem(
 	(p, info)
 }
 
+/// The RTT log channel's buffer. A write that does not fit what the host has
+/// yet to read is skipped whole, never blocking, and one health report alone is
+/// about 1 KiB, so rtt-target's default of 1 KiB silently dropped any line
+/// logged beside one.
+const RTT_LOG_BYTES: usize = 4096;
+
 /// Install the RTT `log` backend: declare the `_SEGGER_RTT` control block and the
 /// global logger. `beet`'s `tracing` macros reach it via tracing's `log` fallback
 /// (no subscriber on bare metal).
@@ -192,7 +198,11 @@ unsafe fn init_mem(
 /// single expansion site every binary shares: [`init_esp`] calls it at boot, and
 /// on-device tests call it directly instead of expanding the macro themselves.
 pub fn init_rtt_log() {
-	crate::rtt_target::rtt_init_log!(log::LevelFilter::Info);
+	crate::rtt_target::rtt_init_log!(
+		log::LevelFilter::Info,
+		crate::rtt_target::ChannelMode::NoBlockSkip,
+		RTT_LOG_BYTES
+	);
 }
 
 /// Full boot-time bring-up, and the only thing

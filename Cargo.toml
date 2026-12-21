@@ -217,6 +217,24 @@ name             = "mdns_browser"
 path             = "examples/net/mdns_browser.rs"
 required-features = ["mdns"]
 
+# --- examples/m5 ---
+# The M5Stack StickS3 probes: its bring-up and the rasterizer bench, run with
+# `--no-default-features --features device` so no feature claims its pins.
+[[example]]
+name             = "sticks3_hello"
+path             = "examples/m5/sticks3_hello.rs"
+required-features = ["device"]
+
+[[example]]
+name             = "raster_tiny_skia"
+path             = "examples/m5/raster_tiny_skia.rs"
+required-features = ["device"]
+
+[[example]]
+name             = "raster_zeno"
+path             = "examples/m5/raster_zeno.rs"
+required-features = ["device"]
+
 # --- examples/app ---
 [[example]]
 name             = "kitchen_sink"
@@ -482,6 +500,13 @@ beet = { path = "../beet", default-features = false, features = [
 ] }
 linkme = { version = "0.3", default-features = false }
 semihosting = { version = "0.1.25", features = ["openocd-semihosting"] }
+# The StickS3 probes (`examples/m5`): its panel, the bitmap font hello world
+# is drawn in, and the two rasterizers the bench compares.
+embedded-graphics = "0.8.2"
+embedded-hal-bus = "0.3.0"
+mipidsi = { version = "0.10.0", default-features = false }
+tiny-skia = { version = "0.12.0", default-features = false, features = ["no-std-float"] }
+zeno = { version = "0.3.3", default-features = false, features = ["eval", "libm"] }
 
 
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
