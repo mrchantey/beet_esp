@@ -156,7 +156,7 @@ Dual-port ESP32-S3 DevKit, brought up and verified 2026-05. Day-to-day:
   list` shows `ESP JTAG -- 303a:1001` and can flash. Note enumeration works
   read-only even without the rule, so `probe-rs list` succeeding does not by
   itself prove flashing will work.
-- **On-board addressable LED (WS2812) is on `GPIO48`**, driven over RMT. See
+- **On-board addressable LED (WS2812) is on `GPIO48`** (`Esp32S3DevKit::LED`), driven over RMT. See
   `examples/led/blinky.bsx` (RGB hue fade) and `examples/led/led_scan.rs` (the
   GPIO scanner that found it).
 - **Two+ boards at once:** each appears in `probe-rs list` with its own serial;

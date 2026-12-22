@@ -7,9 +7,8 @@ use beet::prelude::*;
 
 /// Installs the Alvik driver and transport, and the
 /// [`LedPlugin`](crate::utils::led::LedPlugin) whose
-/// [`LedColor`](crate::utils::led::LedColor) the `AlvikLed`s reuse. Add after
-/// [`Esp32Plugin`](crate::esp32_plugin), which exposes UART1 and the Alvik
-/// GPIOs.
+/// [`LedColor`](crate::utils::led::LedColor) the `AlvikLed`s reuse. The driver
+/// claims UART1 and the Alvik's pins from [`Hardware`](crate::board::Hardware).
 ///
 /// The robot entity tree itself is not spawned here: the firmware's entry
 /// (`firmware.bsx`) authors the [`AlvikRobot`] as the scene *root*, the
