@@ -51,6 +51,9 @@ pub use beet_esp_macros::main;
 
 #[cfg(feature = "alvik")]
 pub mod alvik;
+// A board's declaration and the pins and buses its parts claim.
+#[cfg(feature = "device")]
+pub mod board;
 // The on-device test entry: chip bring-up + beet test runner + semihosting exit
 // + the test panic handler. Test-only, so a normal firmware build never links
 // its `#[panic_handler]` (which would collide with the firmware's).
@@ -65,6 +68,9 @@ pub mod esp32_utils;
 pub mod scripting;
 // Cross-cutting utilities: the WS2812 LED and the RNG backend.
 pub mod utils;
+// A board's display and buttons as a beet pixel surface and its controls.
+#[cfg(feature = "pixel")]
+pub mod surface;
 // ESP-specific scene wiring on top of the upstream scene server (which loads the
 // device's real routes over the wire). Needs beet's no_std router, so gated on
 // `router`.
@@ -83,6 +89,8 @@ pub mod runtime;
 pub mod prelude {
 	#[cfg(feature = "alvik")]
 	pub use crate::alvik::prelude::*;
+	#[cfg(feature = "device")]
+	pub use crate::board::*;
 	#[cfg(feature = "device")]
 	pub use crate::esp_app_desc;
 	#[cfg(feature = "device")]
@@ -103,20 +111,37 @@ pub mod prelude {
 	// Empty unless the LED is enabled; gate to avoid an unused glob.
 	#[cfg(feature = "wifi")]
 	pub use crate::net::*;
+	#[cfg(feature = "pixel")]
+	pub use crate::surface::*;
 	#[cfg(feature = "led")]
 	pub use crate::utils::prelude::*;
 }
 
-/// Emit the esp-idf bootloader application descriptor required to boot.
+/// Emit the esp-idf bootloader application descriptor required to boot, and
+/// the flash layout of the [`TargetBoard`](crate::board::TargetBoard) the
+/// host flashes the image with, in its `.beet_esp.partitions` section.
 ///
-/// Invoke once at module scope (it defines a linker-section static, so it can't
+/// Invoke once at module scope (each is a linker-section static, so it can't
 /// live inside `main`). Hides the `esp_bootloader_esp_idf::esp_app_desc!()`
-/// plumbing from examples. Device-only — it expands to a linker-section static.
+/// plumbing from examples. Device-only.
 #[cfg(feature = "device")]
 #[macro_export]
 macro_rules! esp_app_desc {
 	() => {
 		$crate::esp_bootloader_esp_idf::esp_app_desc!();
+		#[used]
+		#[unsafe(link_section = ".beet_esp.partitions")]
+		static __BEET_ESP_PARTITIONS: [u8;
+			$crate::board::TargetBoard::PARTITIONS.len()] = {
+			let table = $crate::board::TargetBoard::PARTITIONS;
+			let mut bytes = [0; $crate::board::TargetBoard::PARTITIONS.len()];
+			let mut index = 0;
+			while index < table.len() {
+				bytes[index] = table[index];
+				index += 1;
+			}
+			bytes
+		};
 	};
 }
 

@@ -1,7 +1,8 @@
 //! ESP32/Bevy bring-up: the embassy/`esp-rtos` starter and the baseline app
 //! plugin. [`Esp32Plugin`] initialises the chip and embassy in a `PreStartup`
-//! system, exposes the raw peripherals as non-send resources, and installs a
-//! runner so a bare-metal app is driven by plain [`App::run`].
+//! system, keeps the peripherals the runtime needs, and installs a runner so a
+//! bare-metal app is driven by plain [`App::run`]. A board's pins and buses
+//! are claimed from [`Hardware`](crate::board::Hardware).
 
 use crate::esp32_utils::async_bridge::Queue;
 use crate::esp32_utils::async_bridge::spawn_driver;
@@ -60,10 +61,11 @@ pub fn start_embassy(
 /// logs a startup banner, and installs a runner so [`App::run`] drives the
 /// schedule on the embassy executor.
 ///
-/// It is LED-agnostic — it only ticks the schedule and exposes the raw
-/// peripherals as non-send resources. Each domain plugin (e.g.
-/// [`LedPlugin`](crate::utils::led::LedPlugin)) assembles its own drivers from those
-/// peripherals and spawns its own async driver via the [`async_bridge`](crate::esp32_utils::async_bridge)
+/// It is board-agnostic: it only ticks the schedule and keeps the runtime's
+/// own peripherals, its timer, flash and radio. Each domain plugin (e.g.
+/// [`LedPlugin`](crate::utils::led::LedPlugin)) claims the pins and buses its
+/// board declares from [`Hardware`](crate::board::Hardware) and spawns its own
+/// async driver via the [`async_bridge`](crate::esp32_utils::async_bridge)
 /// using the [`Spawner`](embassy_executor::Spawner) resource. See
 /// [`#[beet_esp::main]`](crate::main).
 pub struct Esp32Plugin;
@@ -97,12 +99,13 @@ impl Plugin for Esp32Plugin {
 	}
 }
 
-/// Initialise the chip, start the embassy runtime, and expose the peripherals
-/// domain plugins need as non-send resources.
+/// Initialise the chip, start the embassy runtime, read the board's secrets
+/// and park the radio as a non-send resource.
 ///
 /// Exclusive so it can both call the hardware fns and `insert_non_send`. It runs
 /// once in `PreStartup`, before any plugin's `Startup` split system claims a
-/// peripheral. Calling `esp_hal::init`/[`start_embassy`] from a system (rather
+/// peripheral. The chip's pin and bus handles are dropped: each is claimed
+/// from [`Hardware`](crate::board::Hardware) instead. Calling `esp_hal::init`/[`start_embassy`] from a system (rather
 /// than `main`) is the proven "run-then-start" order: the runner calls
 /// `Executor::run` first, and this system runs inside the spawned tick task
 /// before any embassy timer is awaited.
@@ -116,32 +119,9 @@ fn bring_up(world: &mut World) {
 	spawn_driver(spawner, sleep_driver());
 	// the board's own secrets, read before any plugin's `Startup` needs one
 	crate::esp32_utils::flash_secrets::insert_board_secrets(world, p.FLASH);
-	// Each esp-hal peripheral is a distinct type, so they key cleanly as
-	// separate resources. A domain plugin removes whichever ones it owns; only
-	// expose the ones a compiled-in domain plugin can actually claim.
-	#[cfg(feature = "led")]
-	{
-		world.insert_non_send(p.RMT);
-		world.insert_non_send(p.GPIO48);
-	}
+	// the radio, removed by `WifiPlugin`
 	#[cfg(feature = "wifi")]
 	world.insert_non_send(p.WIFI);
-	// UART1 + the STM32 control/check GPIOs for the Alvik driver, mirroring the
-	// led/wifi blocks above (see `alvik::pinout`).
-	#[cfg(feature = "alvik")]
-	{
-		world.insert_non_send(p.UART1);
-		world.insert_non_send(p.GPIO43);
-		world.insert_non_send(p.GPIO44);
-		world.insert_non_send(p.GPIO6);
-		world.insert_non_send(p.GPIO5);
-		world.insert_non_send(p.GPIO7);
-		world.insert_non_send(p.GPIO13);
-		// The native USB-Serial-JTAG CDC, claimed only by the `flash-firmware`
-		// bin (the STM32 carrier-firmware flasher) to bridge host ↔ UART1. The
-		// Alvik driver itself never touches it, so it is left parked otherwise.
-		world.insert_non_send(p.USB_DEVICE);
-	}
 }
 
 /// Point bevy's monotonic [`Instant`] at the esp-hal `SYSTIMER`.

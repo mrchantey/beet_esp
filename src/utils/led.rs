@@ -18,14 +18,16 @@
 use beet::prelude::*;
 
 /// Backend marker: this LED entity is an addressable WS2812 driven over RMT,
-/// the on-board LED, whose driver is claimed as the marker is added.
+/// the on-board LED on the pin its board declares
+/// ([`TargetBoard::LED`](crate::board::TargetBoard)), whose driver is claimed
+/// as the marker is added.
 /// [`flush_ws2812`](device::flush_ws2812) writes its [`LedColor`] to hardware.
 #[derive(Debug, Component, Clone, Copy, Default, Reflect)]
 #[reflect(Component, Default)]
 #[require(LedColor)]
 pub struct Ws2812Led;
 
-/// The colour an LED entity should currently show. App systems write it; the
+/// The color an LED entity should currently show. App systems write it; the
 /// backend flush system reads it and pushes it to the hardware.
 #[derive(Debug, Component, Clone, Copy, Reflect)]
 #[reflect(Component, Default)]
@@ -76,7 +78,7 @@ impl Plugin for LedPlugin {
 	}
 }
 
-/// Advances every [`HueFade`] and writes the resulting colour to its [`LedColor`].
+/// Advances every [`HueFade`] and writes the resulting color to its [`LedColor`].
 pub fn cycle_hue(mut query: Query<(&mut HueFade, &mut LedColor)>) {
 	for (mut fade, mut color) in &mut query {
 		fade.hue = (fade.hue + fade.step) % 360.0;
@@ -98,7 +100,6 @@ mod device {
 	use esp_hal::Blocking;
 	use esp_hal::gpio::Level;
 	use esp_hal::gpio::interconnect::PeripheralOutput;
-	use esp_hal::peripherals::GPIO48;
 	use esp_hal::peripherals::RMT;
 	use esp_hal::rmt::Channel;
 	use esp_hal::rmt::PulseCode;
@@ -114,9 +115,9 @@ mod device {
 	/// drop resets the peripheral.
 	pub struct OnboardLed(pub Ws2812);
 
-	/// Claim the on-board LED's peripherals (`RMT` + `GPIO48`) as the first
-	/// [`Ws2812Led`] outside an [`Inert`] tree is added, from what
-	/// [`bring_up`](crate::esp32_plugin) exposed.
+	/// Claim the on-board LED's peripherals, the RMT and the pin its board
+	/// declares, from [`Hardware`](crate::board::Hardware) as the first
+	/// [`Ws2812Led`] outside an [`Inert`] tree is added.
 	pub(super) fn claim_ws2812_driver(
 		ev: On<Add<Ws2812Led>>,
 		mut commands: Commands,
@@ -130,14 +131,11 @@ mod device {
 			{
 				return Ok(());
 			}
-			let (Some(rmt), Some(pin)) = (
-				world.remove_non_send::<RMT<'static>>(),
-				world.remove_non_send::<GPIO48<'static>>(),
-			) else {
-				bevybail!(
-					"no on-board LED to claim: add Esp32Plugin, which exposes RMT and GPIO48"
-				);
+			let Some(pin) = crate::board::TargetBoard::LED else {
+				bevybail!("this board declares no on-board LED");
 			};
+			let rmt = crate::board::Hardware::bus::<RMT<'static>>()?;
+			let pin = crate::board::Hardware::pin(pin)?;
 			world.insert_non_send(OnboardLed(Ws2812::new(rmt, pin)));
 			Ok(())
 		});
@@ -288,7 +286,7 @@ mod device {
 			self
 		}
 
-		/// Encode and transmit a single pixel of the given colour, blocking until
+		/// Encode and transmit a single pixel of the given color, blocking until
 		/// the transmission completes (and parking the channel back for next time).
 		pub fn write(&mut self, color: Color) {
 			Grb::from_color(color, self.brightness).encode(&mut self.buf);

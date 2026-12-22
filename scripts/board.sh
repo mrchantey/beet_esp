@@ -25,6 +25,10 @@
 #
 # With more than one probe connected, name the board with probe-rs's own
 # `PROBE_RS_PROBE=<VID:PID:serial>`, from `probe-rs list`.
+#
+# A firmware is flashed with the flash layout it carries
+# (`scripts/partition-table.sh`), and a role's secrets are written where the
+# table the board was flashed with puts its `secrets` partition.
 set -euo pipefail
 # a failed `$(record ..)` stops the script, not only its subshell
 shopt -s inherit_errexit
@@ -65,9 +69,14 @@ probe_name() {
 	if [[ -n ${PROBE_RS_PROBE:-} ]]; then echo "the probe PROBE_RS_PROBE names"; else echo "the one connected probe"; fi
 }
 
-# the offset and size of the `secrets` partition in partitions.csv
+# the offset and size of the `secrets` partition in the table the board on
+# serial port $1 was flashed with, read from its flash at 0x8000 into dir $2
 secrets_partition() {
-	awk -F, '$1 ~ /^secrets *$/ { gsub(/ /, ""); print $4, $5 }' partitions.csv
+	local port=$1 dir=$2
+	espflash read-flash --chip $CHIP --port "$port" 0x8000 0xc00 "$dir/table.bin" 2>&1 | redact >&2
+	espflash partition-table --to-csv "$dir/table.bin" -o "$dir/table.csv" >&2 ||
+		die "$(probe_name) holds no partition table: flash a beet firmware first"
+	awk -F, '$1 ~ /^secrets *$/ { gsub(/ /, ""); print $4, $5 }' "$dir/table.csv"
 }
 
 # the host patterns of hosts file $1, one per line, `#` comments and blank
@@ -143,13 +152,11 @@ secrets() {
 	local role=${1:?role} execute=${2:-}
 	local body offset size
 	body=$(role_body "$role")
-	read -r offset size <<<"$(secrets_partition)"
-	[[ -n $offset ]] || die "partitions.csv has no \`secrets\` partition"
 	require_probe
 	echo "role \`$role\`: $(jq -r 'keys | join(", ")' <<<"$body")"
 	# the one label that is no secret, printed for review
 	jq -r 'select(.ALLOWED_HOSTS) | "allowed hosts: \(.ALLOWED_HOSTS)"' <<<"$body"
-	echo "into the \`secrets\` partition at $offset ($((size)) bytes) of $(probe_name)"
+	echo "into the \`secrets\` partition of $(probe_name), where the table it was flashed with puts it"
 	if [[ $execute != --execute ]]; then
 		echo "dry run: run the verb's \`execute\` form to write it"
 		return
@@ -159,11 +166,14 @@ secrets() {
 	# expanded now: the trap fires after this function's locals are gone
 	# shellcheck disable=SC2064
 	trap "rm -rf '$dir'" EXIT
-	write_image "$dir/secrets.bin" "$body" $((size))
 	# espflash, not probe-rs: probe-rs 0.32 ignores `--base-address` for this
 	# chip, writing the image over the bootloader at 0
 	local port
 	port=$(serial_port)
+	read -r offset size <<<"$(secrets_partition "$port" "$dir")"
+	[[ -n $offset ]] || die "the table $(probe_name) was flashed with has no \`secrets\` partition"
+	echo "the \`secrets\` partition is at $offset ($((size)) bytes)"
+	write_image "$dir/secrets.bin" "$body" $((size))
 	espflash write-bin --chip $CHIP --port "$port" "$offset" "$dir/secrets.bin" 2>&1 | redact
 	espflash read-flash --chip $CHIP --port "$port" "$offset" $((size)) "$dir/readback.bin" 2>&1 | redact
 	cmp -s "$dir/secrets.bin" "$dir/readback.bin" || die "the partition read back differs from what was written"
@@ -215,13 +225,15 @@ flash() {
 	local bin=${1:?bin} execute=${2:-}
 	features "$bin" >/dev/null
 	require_probe
-	echo "build \`$bin\`, then write its bootloader, partitions.csv and app to $(probe_name), keeping its secrets"
+	echo "build \`$bin\`, then write its bootloader, the flash layout it carries and the app to $(probe_name), keeping its secrets"
 	if [[ $execute != --execute ]]; then
 		echo "dry run: run the verb's \`execute\` form to flash it"
 		return
 	fi
 	build "$bin"
-	probe-rs download --chip $CHIP --binary-format idf --idf-partition-table partitions.csv "$(elf "$bin")"
+	local table
+	table=$(scripts/partition-table.sh "$(elf "$bin")")
+	probe-rs download --chip $CHIP --binary-format idf --idf-partition-table "$table" "$(elf "$bin")"
 	probe-rs reset --chip $CHIP
 }
 

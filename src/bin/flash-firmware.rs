@@ -47,6 +47,7 @@
 #![no_main]
 
 use beet::prelude::*;
+use beet_esp::alvik::pinout;
 use beet_esp::esp32_utils::async_bridge::spawn_driver;
 use beet_esp::prelude::*;
 use embassy_executor::Spawner;
@@ -58,10 +59,6 @@ use embedded_io_async::Write;
 use esp_hal::gpio::Level;
 use esp_hal::gpio::Output;
 use esp_hal::gpio::OutputConfig;
-use esp_hal::peripherals::GPIO5;
-use esp_hal::peripherals::GPIO6;
-use esp_hal::peripherals::GPIO43;
-use esp_hal::peripherals::GPIO44;
 use esp_hal::peripherals::UART1;
 use esp_hal::peripherals::USB_DEVICE;
 use esp_hal::uart::Config;
@@ -91,20 +88,16 @@ fn main() {
 		.run();
 }
 
-/// Claim UART1, the STM32 `BOOT0`/`RESET` GPIOs and the USB-Serial-JTAG CDC that
-/// [`bring_up`](beet_esp::esp32_plugin) parked, then spawn the bridge task.
-/// Exclusive so it can pull the non-send peripherals and the [`Spawner`].
-fn spawn_bridge(world: &mut World) {
-	let uart1 = world
-		.remove_non_send::<UART1<'static>>()
-		.expect("add Esp32Plugin (device,alvik) before flash-firmware");
-	let tx = world.remove_non_send::<GPIO43<'static>>().expect("GPIO43");
-	let rx = world.remove_non_send::<GPIO44<'static>>().expect("GPIO44");
-	let reset = world.remove_non_send::<GPIO6<'static>>().expect("GPIO6");
-	let boot0 = world.remove_non_send::<GPIO5<'static>>().expect("GPIO5");
-	let usb = world
-		.remove_non_send::<USB_DEVICE<'static>>()
-		.expect("USB_DEVICE");
+/// Claim UART1, the STM32 `BOOT0`/`RESET` GPIOs and the USB-Serial-JTAG CDC
+/// from [`Hardware`], then spawn the bridge task. Exclusive so it can read the
+/// [`Spawner`].
+fn spawn_bridge(world: &mut World) -> Result {
+	let uart1 = Hardware::bus::<UART1<'static>>()?;
+	let tx = Hardware::pin(pinout::UART_TX)?;
+	let rx = Hardware::pin(pinout::UART_RX)?;
+	let reset = Hardware::pin(pinout::RESET_STM32)?;
+	let boot0 = Hardware::pin(pinout::BOOT0_STM32)?;
+	let usb = Hardware::bus::<USB_DEVICE<'static>>()?;
 	let spawner = *world.non_send::<Spawner>();
 
 	let config = Config::default()
@@ -128,6 +121,7 @@ fn spawn_bridge(world: &mut World) {
 		boot0: Output::new(boot0, Level::High, OutputConfig::default()),
 	};
 	spawn_driver(spawner, bridge.run());
+	Ok(())
 }
 
 /// Owns the two transports plus the STM32 control lines for the bridge's lifetime.

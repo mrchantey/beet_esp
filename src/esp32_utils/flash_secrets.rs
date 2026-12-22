@@ -10,7 +10,8 @@
 //!
 //! ## The partition
 //!
-//! The `secrets` data partition of `partitions.csv` holds one
+//! The `secrets` data partition of the board's flash layout
+//! ([`TargetBoard`](crate::board::TargetBoard)'s `PARTITIONS`) holds one
 //! [`FlashSecretStore::MAGIC`] header, the body's length as a little-endian
 //! `u32`, then the body, a JSON object of label to string value:
 //!
@@ -115,7 +116,7 @@ impl FlashSecretStore {
 			.find(|entry| entry.label_as_str() == Self::PARTITION)
 			.ok_or_else(|| {
 				bevyhow!(
-					"no `{}` partition: flash with this crate's `partitions.csv`",
+					"no `{}` partition: flash a firmware built for this board",
 					Self::PARTITION
 				)
 			})?;

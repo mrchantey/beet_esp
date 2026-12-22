@@ -12,6 +12,7 @@ use crate::alvik::protocol::Command;
 use crate::alvik::protocol::Status;
 use crate::alvik::ucpack::Decoder;
 use crate::alvik::ucpack::Encoder;
+use crate::board::Hardware;
 use crate::esp32_utils::async_bridge::Latest;
 use crate::esp32_utils::async_bridge::Queue;
 use crate::esp32_utils::async_bridge::spawn_driver;
@@ -30,12 +31,6 @@ use esp_hal::gpio::Level;
 use esp_hal::gpio::Output;
 use esp_hal::gpio::OutputConfig;
 use esp_hal::gpio::Pull;
-use esp_hal::peripherals::GPIO5;
-use esp_hal::peripherals::GPIO6;
-use esp_hal::peripherals::GPIO7;
-use esp_hal::peripherals::GPIO13;
-use esp_hal::peripherals::GPIO43;
-use esp_hal::peripherals::GPIO44;
 use esp_hal::peripherals::UART1;
 use esp_hal::uart::Config;
 use esp_hal::uart::RxError;
@@ -292,20 +287,17 @@ impl AlvikDriver {
 	}
 }
 
-/// Claim UART1 + the Alvik GPIOs that [`bring_up`](crate::esp32_plugin) exposed,
-/// build the [`AlvikDriver`], and spawn it. Exclusive so it can pull the
-/// non-send peripherals and the [`Spawner`]; runs in `Startup`, mirroring
-/// `spawn_led_driver`.
-pub fn spawn_alvik_driver(world: &mut World) {
-	let uart1 = world
-		.remove_non_send::<UART1<'static>>()
-		.expect("add Esp32Plugin before AlvikPlugin — bring_up provides UART1");
-	let tx = world.remove_non_send::<GPIO43<'static>>().expect("GPIO43");
-	let rx = world.remove_non_send::<GPIO44<'static>>().expect("GPIO44");
-	let reset = world.remove_non_send::<GPIO6<'static>>().expect("GPIO6");
-	let boot0 = world.remove_non_send::<GPIO5<'static>>().expect("GPIO5");
-	let nano_chk = world.remove_non_send::<GPIO7<'static>>().expect("GPIO7");
-	let check = world.remove_non_send::<GPIO13<'static>>().expect("GPIO13");
+/// Claim UART1 + the Alvik GPIOs its [`pinout`] names from
+/// [`Hardware`], build the [`AlvikDriver`], and spawn it. Exclusive so it can
+/// read the [`Spawner`]; runs in `Startup`.
+pub fn spawn_alvik_driver(world: &mut World) -> Result {
+	let uart1 = Hardware::bus::<UART1<'static>>()?;
+	let tx = Hardware::pin(pinout::UART_TX)?;
+	let rx = Hardware::pin(pinout::UART_RX)?;
+	let reset = Hardware::pin(pinout::RESET_STM32)?;
+	let boot0 = Hardware::pin(pinout::BOOT0_STM32)?;
+	let nano_chk = Hardware::pin(pinout::NANO_CHK)?;
+	let check = Hardware::pin(pinout::CHECK_STM32)?;
 	let spawner = *world.non_send::<Spawner>();
 
 	let uart =
@@ -329,4 +321,5 @@ pub fn spawn_alvik_driver(world: &mut World) {
 		decoder: Decoder::new(),
 	};
 	spawn_driver(spawner, driver.run());
+	Ok(())
 }

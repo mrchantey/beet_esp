@@ -69,6 +69,10 @@ firmware features="":
 test:
 	. ./esp-env.sh && cargo test -p beet_esp --lib
 
+# The M5StickS3's on-device tests.
+test-m5-stick-s3:
+	. ./esp-env.sh && cargo test -p beet_esp --lib --no-default-features --features m5_stick_s3
+
 # Every build target without a board: the on-device test binary, the firmware
 # variants the example scenes need, the proxy box, each example still Rust under
 # exactly its `required-features`, and the host-compiled scene types. Fails on
@@ -98,7 +102,8 @@ check-all:
 	gate build --no-default-features --features device,led --example led_scan
 	gate build --no-default-features --features ble --example bluetooth-client
 	gate build --no-default-features --features device,quickjs --example scripting_bench
-	gate build --no-default-features --features device --example sticks3_hello --example raster_tiny_skia --example raster_zeno
+	gate build --no-default-features --features m5_stick_s3 --example counter
+	gate test -p beet_esp --lib --no-run --no-default-features --features m5_stick_s3
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features --features led,alvik,router
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features
 	echo "PASS check-all"

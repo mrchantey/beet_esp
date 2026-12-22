@@ -89,6 +89,20 @@ device = [
 # On-board WS2812 LED over RMT (the `led` module). The pure `LedColor`/`HueFade`
 # components compile on the host; the RMT driver compiles only under `device`.
 led = []
+# A board's display and buttons as a beet pixel surface and its controls (the
+# `surface` module): beet's no_std `pixel`, mipidsi for the display's
+# controller over SPI.
+pixel = [
+  "device",
+  "beet/pixel",
+  "beet/rsx",
+  "dep:mipidsi",
+  "dep:embedded-hal-bus",
+  "dep:embedded-graphics-core",
+]
+# The M5StickS3 by M5Stack (`board::M5StickS3`): its power chip, display and buttons,
+# and its flash layout as the firmware's `board::TargetBoard`.
+m5_stick_s3 = ["pixel"]
 # Arduino Alvik robot driven over UART1 (the `alvik` module). The scene-carried
 # markers/components/actions compile on the host; the UART driver + transport
 # systems compile only under `device`. Turns on `led` for the universal
@@ -173,7 +187,7 @@ box_client = ["tls", "clock", "action", "random", "beet/proxy"]
 # The examples are scenes (`examples/<group>/*.bsx`), pushed to a running
 # firmware with `beet load`. These few stay Rust, each saying why in its header:
 # a GPIO diagnostic, the BLE driver itself, a measurement a scene would distort,
-# and the M5Stack StickS3 probes.
+# and the M5StickS3's counter, its document authored in Rust.
 
 [[example]]
 name             = "led_scan"
@@ -185,20 +199,13 @@ name             = "bluetooth-client"
 path             = "examples/net/bluetooth-client.rs"
 required-features = ["ble"]
 
+# --- examples/m5 ---
+# The counter on the M5StickS3:
+# `cargo run --release --no-default-features --features m5_stick_s3 --example counter`.
 [[example]]
-name             = "sticks3_hello"
-path             = "examples/m5/sticks3_hello.rs"
-required-features = ["device"]
-
-[[example]]
-name             = "raster_tiny_skia"
-path             = "examples/m5/raster_tiny_skia.rs"
-required-features = ["device"]
-
-[[example]]
-name             = "raster_zeno"
-path             = "examples/m5/raster_zeno.rs"
-required-features = ["device"]
+name             = "counter"
+path             = "examples/m5/counter.rs"
+required-features = ["m5_stick_s3"]
 
 [[example]]
 name             = "scripting_bench"
@@ -230,6 +237,12 @@ beet = { path = "../beet", default-features = false, features = [
   # and the `set_http_client` transport hook the wifi client installs.
   "net",
 ] }
+
+# A display's controller over SPI (the `pixel` feature): mipidsi drives it, the
+# bus shared through embedded-hal-bus, its colors embedded-graphics-core's.
+mipidsi = { version = "0.10.0", default-features = false, optional = true }
+embedded-hal-bus = { version = "0.3.0", optional = true }
+embedded-graphics-core = { version = "0.4.1", optional = true }
 
 # Sibling proc-macro crate providing #[beet_esp::main]. Builds for the host.
 beet_esp_macros = { path = "macros" }
@@ -370,13 +383,6 @@ beet = { path = "../beet", default-features = false, features = [
 ] }
 linkme = { version = "0.3", default-features = false }
 semihosting = { version = "0.1.25", features = ["openocd-semihosting"] }
-# The StickS3 probes (`examples/m5`): its panel, the bitmap font hello world
-# is drawn in, and the two rasterizers the bench compares.
-embedded-graphics = "0.8.2"
-embedded-hal-bus = "0.3.0"
-mipidsi = { version = "0.10.0", default-features = false }
-tiny-skia = { version = "0.12.0", default-features = false, features = ["no-std-float"] }
-zeno = { version = "0.3.3", default-features = false, features = ["eval", "libm"] }
 
 
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html

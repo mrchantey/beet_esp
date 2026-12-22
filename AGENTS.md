@@ -114,7 +114,9 @@ Target, runner and `build-std` are configured in `.cargo/config.toml`.
 
 Format with `just fmt` (`just fmt --check` to verify), never bare `cargo fmt`. Unlike beet's recipe it passes `-p`, not `--all`, formatting only this crate and `macros`: `--all` would also reach `../beet`.
 
-`just test-all` builds every target without a board and fails on any warning (`check-all`), the suite run on main each night. `just test` runs the on-device suite with a board attached.
+`just test-all` builds every target without a board and fails on any warning (`check-all`), the suite run on main each night. `just test` runs the on-device suite with a board attached, `just test-m5-stick-s3` the M5StickS3's.
+
+A board is declared in `src/board/`: its parts as entities naming their pins, which each driver claims from `Hardware`, and its flash layout as `boards/<board>/partitions.csv`. A firmware is built for one board, its feature naming it (`board::TargetBoard`, the DevKit unless ie `m5_stick_s3`), and carries that board's layout, which `cargo run`, `cargo test` (`scripts/probe-run.sh`, the cargo runner) and `scripts/board.sh` flash it with (`scripts/partition-table.sh`), so no flash names a board. A role's secrets are written where the table the board was flashed with puts them.
 
 **`cargo run` does not exit.** The probe-rs runner flashes and then attaches an
 RTT/`defmt` monitor that streams output indefinitely, it never returns on its
@@ -164,7 +166,8 @@ Dual-port ESP32-S3 DevKit, brought up and verified 2026-05. Day-to-day:
   firmware grabbed the USB-OTG port as a CDC serial (`/dev/ttyACM*`), hiding the
   native JTAG. Enter download mode (hold `BOOT`, tap `RST`) to restore
   `303a:1001`, then flash and cold-boot.
-- **alvik**: If there's an Arduino Alvik plugged in, it's safe to assume that it is in an upright postion and wheels are not touching the ground so you should freely test motors etc as needed.
+- **M5StickS3** (M5Stack, `board::M5StickS3`, the `m5_stick_s3` feature): an 8 MB flash, so a firmware not built for it carries the DevKit's 16 MB layout, which probe-rs refuses. Its power chip can hold it in download mode, see "M5StickS3: download mode held by its power chip" in troubleshooting.
+- **alvik**: If there's an Arduino Alvik plugged in, it's safe to assume that it is in an upright position and wheels are not touching the ground so you should freely test motors etc as needed.
 
 If a flash succeeds but no `defmt` ever appears (probe-rs scans for RTT
 forever), the chip is stuck in download mode: **the app isn't running, so don't

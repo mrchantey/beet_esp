@@ -48,7 +48,7 @@ the control block.
 
 Cause: the chip keeps booting into **download mode** instead of from flash.
 `probe-rs` only does a soft/JTAG reset, which can't escape it. Two triggers seen
-on the dual-port S3 DevKit:
+on the dual-port S3 Esp32S3DevKit:
 
 - The one-time manual download entry (hold `BOOT`, tap `RESET`) sets a flag that
   **survives `probe-rs`'s soft reset** — every subsequent `cargo run` re-enters
@@ -70,6 +70,14 @@ USB-Serial-JTAG CDC is readable via the probe-rs udev ACL):
 `probe-rs attach --chip <chip> <elf>` reads RTT from an **already-running** app
 **without** resetting it — useful to read a live board and to sidestep the
 reset-into-download trap.
+
+### M5StickS3: download mode held by its power chip
+
+On the M5StickS3 the M5PM1 power chip holds `GPIO0` itself: a long press of the power button leaves the ESP32 booting `boot:0x0 DOWNLOAD(USB/UART0)` through every reset an agent can send, the USB-Serial-JTAG's and probe-rs's alike, and an unplug does not clear it, since the stick runs on from its battery. One click of the power button (the operator's) boots it from flash again.
+
+A running firmware reaches the same states without a press, through the chip's `SYS_CMD` register (`0x0C` at I2C `0x6E`), its key `0xA` in the high nibble: `0xA2` reboots the stick and `0xA3` reboots it into download mode (`Pm1::reboot` and `Pm1::download_mode` in `board::m5_stick_s3`). Download mode so entered is held the same way, until a click or a flash.
+
+The chip's `BTN_CFG_1` (`0x49`) bit 7 locks download mode out, recoverable only over JTAG: never set it. Its bit 0 and `BTN_CFG_2` (`0x4A`) bit 0 stop a click rebooting and a double click shutting the stick down, which the firmware writes every boot (`Pm1::power_button_as_input`) since the chip keeps them across an ESP32 reset.
 
 ## Runtime / behavior
 

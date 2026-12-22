@@ -1,7 +1,7 @@
 [target.xtensa-esp32s3-none-elf]
-# `--idf-partition-table`: this crate's layout, which holds the board's
-# `secrets` partition beside the app.
-runner = "probe-rs run --chip=esp32s3 --idf-partition-table=partitions.csv --preverify --always-print-stacktrace --no-location"
+# `probe-rs run` with the flash layout the firmware carries, which holds its
+# board's `secrets` partition beside the app.
+runner = "scripts/probe-run.sh"
 
 [env]
 # The espup rustc fork overflows its default thread stack compiling bevy/beet's

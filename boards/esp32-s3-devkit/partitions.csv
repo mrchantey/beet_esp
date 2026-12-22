@@ -1,5 +1,6 @@
-# The board's flash layout, passed to probe-rs by `.cargo/config.toml`'s runner
-# and the board verbs. `secrets` holds the board's own secrets
+# The ESP32-S3 DevKit's flash layout, and the Alvik's Nano ESP32's
+# (`board::Esp32S3DevKit::PARTITIONS`), carried by each firmware built for it
+# and flashed by `scripts/probe-run.sh` and the board verbs. `secrets` holds the board's own secrets
 # (`esp32_utils::flash_secrets`), written by `beet board/secrets/<role>`. It
 # sits alone in the last 64 KiB block of the 16 MB flash because probe-rs
 # erases in 64 KiB blocks: an app flash writing the bootloader and this table
