@@ -14,12 +14,13 @@ Two kinds of verb:
         beet clear                                    # despawn the scene + reset hardware
         beet reset                                    # return the hardware to rest
 
-  - firmware lifecycle (build/flash/monitor): run the reusable `<Command>`
-    workflows in `infra/` as `{ExchangeSequence}` routes. `flash` is
-    followed by `monitor`, so a flash drops straight into the RTT log stream.
+  - firmware lifecycle (build/flash/monitor): the scene server firmware, over
+    `scripts/board.sh`. `flash` is followed by `monitor`, so a flash drops
+    straight into the RTT log stream. `--board` names the board it is built
+    for: `alvik` (the default) or `devkit`, a bare ESP32-S3.
 
-        beet build      # compile the Alvik firmware
-        beet flash      # build + flash over USB, then monitor
+        beet build                  # compile the Alvik firmware
+        beet flash --board=devkit   # build + flash over USB, then monitor
         beet monitor    # tail the running firmware's RTT output (Ctrl-C to detach)
 
   - test server (socket-server): run the host WebSocket echo server the
@@ -77,14 +78,14 @@ forwards the rest to the device route it fires.
 	<SceneClear/>
 	<SceneReset/>
 	<Route path="build" {ExchangeSequence}>
-		<Instance document="infra/build.bsx"/>
+		<Command exe="scripts/board.sh" args=["build", "beet_esp", $param:board="alvik"] {OutcomeOverload}/>
 	</Route>
 	<Route path="flash" {ExchangeSequence}>
-		<Instance document="infra/flash.bsx"/>
-		<Instance document="infra/monitor.bsx"/>
+		<Command exe="scripts/board.sh" args=["flash", "beet_esp", $param:board="alvik", "--execute"] {OutcomeOverload}/>
+		<Command exe="scripts/board.sh" args=["monitor", "beet_esp"] {OutcomeOverload}/>
 	</Route>
 	<Route path="monitor" {ExchangeSequence}>
-		<Instance document="infra/monitor.bsx"/>
+		<Command exe="scripts/board.sh" args=["monitor", "beet_esp"] {OutcomeOverload}/>
 	</Route>
 	<Route path="socket-server" {ExchangeSequence}>
 		<Instance document="infra/socket-server.bsx"/>

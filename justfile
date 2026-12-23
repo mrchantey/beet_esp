@@ -3,7 +3,7 @@
 # The whole dev loop runs through the host `beet` CLI against this directory's
 # `main.bsx` (discovered by walking up from the cwd). One verb per invocation:
 #
-#   beet build                                    # compile the Alvik firmware
+#   beet build                                    # compile the Alvik firmware, --board names another
 #   beet flash                                    # build + flash over USB, then monitor
 #   beet monitor                                  # tail the firmware's RTT output
 #   beet load examples/alvik/dance-routine.bsx   # push a `.bsx` scene to the device
@@ -11,8 +11,8 @@
 #   beet dump                                     # print the device's current scene
 #   beet clear                                    # despawn the scene + reset the hardware
 #
-# The firmware lifecycle verbs (build/flash/monitor) are reusable `<Command>`
-# workflows in `infra/`; the scene verbs push over HTTP to the device
+# The firmware lifecycle verbs (build/flash/monitor) run `scripts/board.sh`; the
+# scene verbs push over HTTP to the device
 # named by `--url`. Requires a `beet` built with the
 # scene-management + Command/ExchangeSequence capabilities (`just install-cli`).
 

@@ -36,8 +36,9 @@ impl Plugin for EspRuntimePlugin {
 
 /// Each example scene and the firmware's baked entry load under the
 /// firmware's own registrations, the scenes in the build their
-/// `<RequireCfg/>` names. On device, through `just test`.
-#[cfg(test)]
+/// `<RequireCfg/>` names, so a build with neither actions nor an LED has none.
+/// On device, through `just test`.
+#[cfg(all(test, any(feature = "action", feature = "led")))]
 mod test {
 	use crate::prelude::*;
 	use beet::prelude::*;

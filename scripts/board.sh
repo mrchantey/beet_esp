@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# A board's firmware and secrets, run by `main.bsx`'s `board/*` and `box/*`
-# verbs. Every write to a board is a dry run printing its plan unless given
-# `--execute`.
+# A board's firmware and secrets, run by `main.bsx`'s `build`, `flash`,
+# `monitor`, `board/*` and `box/*` verbs. Every write to a board is a dry run
+# printing its plan unless given `--execute`.
 #
 #   board.sh secrets <role> [--execute]   write the role's secrets partition
-#   board.sh build <bin>                  build a firmware
-#   board.sh flash <bin> [--execute]      build, then flash bootloader, table and app
+#   board.sh build <bin> [board]          build a firmware
+#   board.sh flash <bin> [board] [--execute]
+#                                         build, then flash bootloader, table and app
 #   board.sh monitor <bin>                stream a running firmware's RTT log
 #
 # The secrets come from the launch's environment, where `main.bsx`'s
@@ -22,6 +23,9 @@
 #               hosts box-client's on-device tests reach
 #   box-client  WIFI_SSID, WIFI_PASSWORD (the box's network), PROXY_USERNAME,
 #               PROXY_PASSWORD
+#
+# The boards the scene server, `beet_esp`, is built for: `alvik` and `devkit`, a
+# bare ESP32-S3. The proxy box is built for one.
 #
 # With more than one probe connected, name the board with probe-rs's own
 # `PROBE_RS_PROBE=<VID:PID:serial>`, from `probe-rs list`.
@@ -198,11 +202,14 @@ serial_port() {
 	printf '%s' "$port"
 }
 
-# the features a firmware binary builds with
+# the features firmware binary $1 builds with for board $2
 features() {
-	case $1 in
-	proxy-box) echo "--features proxy" ;;
-	beet_esp) echo "" ;;
+	case $1:${2:-} in
+	proxy-box:) echo "--features proxy" ;;
+	beet_esp:alvik) echo "--features alvik,mdns,secure,sockets" ;;
+	beet_esp:devkit) echo "" ;;
+	proxy-box:*) die "\`proxy-box\` is built for one board, name none" ;;
+	beet_esp:*) die "unknown board \`${2:-}\`: alvik or devkit" ;;
 	*) die "unknown firmware \`$1\`: proxy-box or beet_esp" ;;
 	esac
 }
@@ -212,25 +219,34 @@ elf() {
 }
 
 build() {
-	local bin=${1:?bin}
+	local bin=${1:?bin} features
+	features=$(features "$bin" "${2:-}")
 	. ./esp-env.sh
-	# shellcheck disable=SC2046
 	# a shared machine queues its builds
 	local cargo=cargo
 	command -v cargo-queue >/dev/null && cargo=cargo-queue
-	$cargo build --release --bin "$bin" $(features "$bin")
+	# shellcheck disable=SC2086
+	$cargo build --release --bin "$bin" $features
 }
 
 flash() {
-	local bin=${1:?bin} execute=${2:-}
-	features "$bin" >/dev/null
+	local bin=${1:?bin} board="" execute=""
+	shift
+	local arg
+	for arg in "$@"; do
+		case $arg in
+		--execute) execute=$arg ;;
+		*) board=$arg ;;
+		esac
+	done
+	features "$bin" "$board" >/dev/null
 	require_probe
-	echo "build \`$bin\`, then write its bootloader, the flash layout it carries and the app to $(probe_name), keeping its secrets"
+	echo "build \`$bin\`${board:+ for \`$board\`}, then write its bootloader, the flash layout it carries and the app to $(probe_name), keeping its secrets"
 	if [[ $execute != --execute ]]; then
 		echo "dry run: run the verb's \`execute\` form to flash it"
 		return
 	fi
-	build "$bin"
+	build "$bin" "$board"
 	local table
 	table=$(scripts/partition-table.sh "$(elf "$bin")")
 	probe-rs download --chip $CHIP --binary-format idf --idf-partition-table "$table" "$(elf "$bin")"
@@ -249,5 +265,5 @@ secrets | build | flash | monitor)
 	shift
 	"$command" "$@"
 	;;
-*) die "usage: board.sh secrets <role> [--execute] | build <bin> | flash <bin> [--execute] | monitor <bin>" ;;
+*) die "usage: board.sh secrets <role> [--execute] | build <bin> [board] | flash <bin> [board] [--execute] | monitor <bin>" ;;
 esac

@@ -36,4 +36,4 @@ The firmware adds its own leaves and pieces, each reflectable:
 - `src/scene.rs` and `src/alvik/scenes.rs`: the `<RouteAction>` binder and the `<LedScript>` and `<AlvikScript>` JavaScript leaves.
 - `src/extra/`: one-off pieces, the `{CountVisit}` counter, the `{GreetEcho}` socket greeter and the perceive-act body.
 
-The firmware dev loop, `build`, `flash`, `monitor` and `socket-server`, is `../infra/`, each a `<Command>` that `../main.bsx` runs as an `{ExchangeSequence}` route.
+The firmware dev loop is `../main.bsx`'s `build`, `flash` and `monitor` routes, each a `<Command>` over `../scripts/board.sh`, `--board` naming the board (`alvik` by default, or `devkit`).
