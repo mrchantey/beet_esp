@@ -93,7 +93,9 @@ forwards the rest to the device route it fires.
 		<Command exe="scripts/board.sh" args=["monitor", "beet_esp"] {OutcomeOverload}/>
 	</Route>
 	<Route path="socket-server" {ExchangeSequence}>
-		<Instance document="infra/socket-server.bsx"/>
+		<!-- in the beet beside this repo, `secure` so the one port serves `ws://` and
+		     `wss://` with the dev cert, the key a `secure` firmware pins -->
+		<Command exe="bash" args=["-c", "cd ../beet && cargo run --example socket_echo_server --features tungstenite,action,secure"] {OutcomeOverload}/>
 	</Route>
 	<Route path="board/secrets/station" {ExchangeSequence}>
 		<Command exe="scripts/board.sh" args=["secrets", "station"] {OutcomeOverload}/>
