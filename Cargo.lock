@@ -802,6 +802,7 @@ dependencies = [
  "extend",
  "heck",
  "js-sys",
+ "libm",
  "material-colors",
  "serde",
  "thiserror 2.0.18",

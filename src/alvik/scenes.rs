@@ -117,7 +117,7 @@ fn reset_robot(
 /// `DifferentialDrive` errors loudly, the desired feedback.
 ///
 /// Mirrors beet's [`Foxie`](beet::prelude::Foxie) template: a Rust `#[template]`
-/// has no neutral host (`<Fragment>` is `.bsx`-only), so an inert `<span>` carries
+/// has no neutral host (a bare `<Entity>` is `.bsx`-only), so an inert `<span>` carries
 /// the bundle and the slot, and one each the wheels and servos. The `Element` is
 /// harmless on a hardware entity (it is never rendered), and the robot's
 /// transport systems query `With<AlvikRobot>` regardless.

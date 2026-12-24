@@ -108,6 +108,11 @@ check-all:
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features
 	echo "PASS check-all"
 
+# `main.bsx` and what it instances load under the `beet` CLI that runs them, and
+# every scene a host can compile does. All load on the board, in its `test`.
+check-documents:
+	just beet check .
+
 # The full suite without a board, as beet's `test-all` is its own, run each
 # night on main. The on-device `test` needs an ESP32-S3 attached.
-test-all: check-all
+test-all: check-documents check-all

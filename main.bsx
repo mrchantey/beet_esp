@@ -68,10 +68,15 @@ Two kinds of verb:
 answers `did you mean --url?` rather than driving the `.env` device. `run`
 forwards the rest to the device route it fires.
 -->
+<!-- scenes binding a component only the Alvik's firmware registers, which no
+     host compiles; its on-device tests load them -->
+<PackageIgnore paths=["/examples/alvik/drive.bsx", "/examples/alvik/sensors.bsx", "/examples/alvik/touch-move.bsx", "/examples/alvik/wheels.bsx"]/>
 <CliServer {(CallOnReady, RejectUnknownParams)}>
 <Router {HelpHandler}>
 	<Secrets/>
 	<Route path="secrets" bx:cfg="feature:vault"><SecretsRoutes/></Route>
+	<!-- `beet check .`: this entry loads, and every document beside it compiles -->
+	<Check/>
 	<SceneLoad/>
 	<SceneRun/>
 	<SceneDump/>
