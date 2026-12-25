@@ -118,7 +118,7 @@ pub fn AgentSocket(
 /// quoting, so a plain-text `body` is read as the role token.
 ///
 /// Bound with `<Route path="whoami" {WhoAmi}/>`.
-#[action(route)]
+#[action(exchange)]
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 #[type_path = "perceive_act"]
@@ -142,7 +142,7 @@ async fn WhoAmi(_cx: ActionContext<RequestParts>) -> Response {
 /// Bound with `<Route path="drive" {DriveForDurationAction}/>`. The robot is found
 /// by a global `With<AlvikRobot>` query, so the socket client need not be nested
 /// under the robot.
-#[action(route)]
+#[action(exchange)]
 #[derive(Default, Clone, Component, Reflect)]
 #[reflect(Component)]
 #[type_path = "perceive_act"]

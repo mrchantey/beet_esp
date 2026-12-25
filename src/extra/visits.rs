@@ -14,7 +14,7 @@ pub struct Visits(pub u32);
 /// ```xml
 /// <Route path="count" {CountVisit}/>
 /// ```
-#[action(route)]
+#[action(exchange)]
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
 #[require(Visits)]

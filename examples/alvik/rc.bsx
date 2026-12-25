@@ -3,6 +3,6 @@
      a UI LED with `beet run led/left/on`. Push with `beet load examples/alvik/rc.bsx`. -->
 <RequireCfg cfg="feature:beet_esp/alvik"/>
 <Router>
-	<Route path="drive/:dir" {DriveHandler}/>
-	<Route path="led/:side/:state" {LedHandler}/>
+	<Route path="drive" {DriveHandler}/>
+	<Route path="led" {LedHandler}/>
 </Router>
