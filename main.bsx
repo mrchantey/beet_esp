@@ -84,12 +84,12 @@ forwards the rest to the device route it fires.
 	<Secrets/>
 	<Route path="secrets" bx:cfg="feature:vault"><SecretsRoutes/></Route>
 	<!-- `beet check .`: this entry loads, and every document beside it compiles -->
-	<Check/>
-	<SceneLoad/>
-	<SceneRun/>
-	<SceneDump/>
-	<SceneClear/>
-	<SceneReset/>
+	<Route path="check" {Check}/>
+	<Route path="load" {SceneLoad}/>
+	<Route path="run" {SceneRun}/>
+	<Route path="dump" {SceneDump}/>
+	<Route path="clear" {SceneClear}/>
+	<Route path="reset" {SceneReset}/>
 	<Route path="build" {ExchangeSequence}>
 		<Command exe="scripts/board.sh" args=["build", "beet_esp", $param:board="alvik"] {OutcomeOverload}/>
 	</Route>

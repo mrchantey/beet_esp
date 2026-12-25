@@ -18,7 +18,7 @@ Each scene opens with the `<RequireCfg/>` naming the firmware features it needs,
 - `alvik/` the Arduino Alvik, on the `alvik` firmware:
   - `blinky`, `drive`, `sensors`, `servo`, `wheels` and `touch-move` exercise one part of the robot each.
   - `dance-routine`, `square-patrol`, `arc-test`, `spin-test`, `roomba` and `line-follower` install a behavior route.
-  - `script.bsx`, a controller scripted over the sensor snapshot, and `rc.bsx`, the `drive/:dir` and `led/:side/:state` routes.
+  - `script.bsx`, a controller scripted over the sensor snapshot, and `rc.bsx`, the `drive/<dir>` and `led/<side>/<state>` routes.
   - `perceive-act-body.bsx` and `-wss.bsx`, the robot as the perceive-act socket body over plain `ws` or pinned `wss`. The `alvik,sockets` firmware bakes the plain one in.
 - `app/` beet on the device: `behavior-tree`, `ecs-router` (scripted routes and a visit counter) and `kitchen-sink` (LED, routes and fetch together).
 - `net/` the network: `http-client`, `http-server`, `mdns-browser`, `mdns-server` and `socket-client`. `bluetooth-client.rs` stays Rust, the BLE driver itself.
