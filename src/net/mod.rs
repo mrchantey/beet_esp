@@ -162,13 +162,13 @@ impl Plugin for WifiPlugin {
 		//
 		// Both the server drain and the client `run_local` path go through
 		// beet's async bridge, which needs `AsyncPlugin` (it inserts the
-		// `AsyncWorld` resource) and `ActionPlugin`. `RouterPlugin` also adds
+		// `AsyncWorld` resource) and `RunPlugin`. `RouterPlugin` also adds
 		// these, but a plain client/server app has no router, so add them here
 		// too. `install_types` installs a plugin only when absent, so it is safe
 		// when both are present.
 		#[cfg(feature = "action")]
 		{
-			app.install_types::<ActionPlugin>()
+			app.install_types::<RunPlugin>()
 				.install_types::<AsyncPlugin>()
 				.add_plugins(http_server::http_server_plugin);
 		}

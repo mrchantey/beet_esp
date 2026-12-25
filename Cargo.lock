@@ -595,6 +595,7 @@ dependencies = [
  "critical-section",
  "digest 0.11.3",
  "either",
+ "erased-serde",
  "extend",
  "foldhash 0.2.0",
  "futures-lite",
@@ -808,6 +809,7 @@ dependencies = [
  "thiserror 2.0.18",
  "variadics_please",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
  "zeno",
 ]

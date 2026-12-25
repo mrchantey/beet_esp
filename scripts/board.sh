@@ -4,7 +4,8 @@
 # printing its plan unless given `--execute`.
 #
 #   board.sh secrets <role> [--execute]   write the role's secrets partition
-#   board.sh build <bin> [board]          build a firmware
+#   board.sh build <bin> [board]          build a firmware, refusing one over its
+#                                         board's app partition
 #   board.sh flash <bin> [board] [--execute]
 #                                         build, then flash bootloader, table and app
 #   board.sh monitor <bin>                stream a running firmware's RTT log
@@ -223,6 +224,28 @@ build() {
 	command -v cargo-queue >/dev/null && cargo=cargo-queue
 	# shellcheck disable=SC2086
 	$cargo build --release --bin "$bin" $features
+	check_size "$bin" "${2:-}"
+}
+
+# refuse a built firmware larger than the app partition of the layout it
+# carries, which a flash would find only at the board
+check_size() {
+	local bin=$1 board=${2:-} table offset size end=0 flash=1 image report
+	table=$(scripts/partition-table.sh "$(elf "$bin")")
+	# the smallest flash, in MB, holding every partition
+	while IFS=, read -r _ _ _ offset size _; do
+		((end = offset + size > end ? offset + size : end))
+	done < <(grep -v '^#' "$table")
+	while ((flash * 1024 * 1024 < end)); do ((flash *= 2)); done
+	image=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/board-image.XXXXXX")
+	report=$(espflash save-image --chip $CHIP --flash-size ${flash}mb \
+		--partition-table "$table" "$(elf "$bin")" "$image" 2>&1) || {
+		rm -f "$image"
+		echo "$report" >&2
+		die "\`$bin\`${board:+ for \`$board\`} does not fit its app partition: cut what it holds"
+	}
+	rm -f "$image"
+	echo "\`$bin\`${board:+ for \`$board\`}: $(grep "^App/part" <<<"$report")"
 }
 
 flash() {

@@ -113,6 +113,15 @@ check-all:
 check-documents:
 	just beet check .
 
+# Each board's release firmware, held to the app partition it is flashed into.
+check-firmware:
+	#!/usr/bin/env bash
+	set -euo pipefail
+	if [ ! -f .env ]; then set -a; . ./.env.example; set +a; fi
+	scripts/board.sh build beet_esp alvik
+	scripts/board.sh build beet_esp devkit
+	scripts/board.sh build proxy-box
+
 # The full suite without a board, as beet's `test-all` is its own, run each
 # night on main. The on-device `test` needs an ESP32-S3 attached.
-test-all: check-documents check-all
+test-all: check-documents check-all check-firmware
