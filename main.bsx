@@ -37,15 +37,18 @@ Two kinds of verb:
     plugged in, name one with `PROBE_RS_PROBE=<VID:PID:serial>`.
 
         beet board/secrets/station            # the home network, any station firmware
-        beet board/secrets/box                # the proxy box: uplink, access point, proxy credential, hosts
-        beet board/secrets/box-test           # the box with the on-device tests' hosts in place of the page's
+        beet board/secrets/box-test           # the proxy box, allowing the on-device tests' hosts
         beet board/secrets/box-client         # a board on the box's network, ie the test client
-        beet board/secrets/box/execute        # ..and write it
+        beet board/secrets/box-test/execute   # ..and write it
 
-    The box's hosts are no secret: the proxy tunnels to those
-    `config/box.hosts` names, one pattern per line, `*.` admitting every name
-    below a domain but not the domain, and refuses every other. Changing them
-    is a write of the box's settings, never a rebuild.
+    The box's hosts are no secret: the proxy tunnels to those its
+    `ALLOWED_HOSTS` setting names, `*.` admitting every name below a domain
+    but not the domain, and refuses every other. The verb writing the setting
+    reads them from a declaration (`Command`'s `hosts_env`), here the test
+    client's. A box in use is its operator's: their entry declares it around
+    the frame it serves and includes `box.bsx`, which this package exports,
+    so the box allows what the frame declares. Changing them is a write of
+    the box's settings, never a rebuild.
 
   - the proxy box (box/*): build, flash and watch `src/bin/proxy-box.rs`, whose
     RTT log is the audit of every tunnel. `box/flash` prints its plan, its
@@ -71,6 +74,11 @@ forwards the rest to the device route it fires.
 <!-- scenes binding a component only the Alvik's firmware registers, which no
      host compiles; its on-device tests load them -->
 <PackageIgnore paths=["/examples/alvik/drive.bsx", "/examples/alvik/sensors.bsx", "/examples/alvik/touch-move.bsx", "/examples/alvik/wheels.bsx"]/>
+<!-- the package an operator's entry depends on for the box's settings,
+     by path while checked out beside it -->
+<Package name="beet-esp" version="0.1.0">
+	<Export path="box.bsx"/>
+</Package>
 <CliServer {(CallOnReady, RejectUnknownParams)}>
 <Router {HelpHandler}>
 	<Secrets/>
@@ -103,17 +111,17 @@ forwards the rest to the device route it fires.
 	<Route path="board/secrets/station/execute" {ExchangeSequence}>
 		<Command exe="scripts/board.sh" args=["secrets", "station", "--execute"] {OutcomeOverload}/>
 	</Route>
-	<Route path="board/secrets/box" {ExchangeSequence}>
-		<Command exe="scripts/board.sh" args=["secrets", "box"] {OutcomeOverload}/>
+	<!-- box-client's on-device tests (`src/net/box_client.rs`), the hosts
+	     the box allows while they run: IANA's example domains, so no test
+	     reaches a host anyone depends on. `example.com` is declared by name,
+	     the tests fetching it over TLS, and `*.example.org` a subdomain rule,
+	     admitting www.example.org and refusing the bare example.org -->
+	<Entity bx:ref="box_client" {AllowedHosts{hosts:["example.com", "*.example.org"]}}/>
+	<Route path="board/secrets/box-test" {(ExchangeSequence, ActionOf($entity:box_client))}>
+		<Command exe="scripts/board.sh" args=["secrets", "box-test"] hosts_env="ALLOWED_HOSTS" {OutcomeOverload}/>
 	</Route>
-	<Route path="board/secrets/box/execute" {ExchangeSequence}>
-		<Command exe="scripts/board.sh" args=["secrets", "box", "--execute"] {OutcomeOverload}/>
-	</Route>
-	<Route path="board/secrets/box-test" {ExchangeSequence}>
-		<Command exe="scripts/board.sh" args=["secrets", "box-test"] {OutcomeOverload}/>
-	</Route>
-	<Route path="board/secrets/box-test/execute" {ExchangeSequence}>
-		<Command exe="scripts/board.sh" args=["secrets", "box-test", "--execute"] {OutcomeOverload}/>
+	<Route path="board/secrets/box-test/execute" {(ExchangeSequence, ActionOf($entity:box_client))}>
+		<Command exe="scripts/board.sh" args=["secrets", "box-test", "--execute"] hosts_env="ALLOWED_HOSTS" {OutcomeOverload}/>
 	</Route>
 	<Route path="board/secrets/box-client" {ExchangeSequence}>
 		<Command exe="scripts/board.sh" args=["secrets", "box-client"] {OutcomeOverload}/>

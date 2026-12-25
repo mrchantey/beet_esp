@@ -36,6 +36,13 @@ use esp_storage::FlashStorage;
 pub struct BoardSecrets(SecretStore);
 
 impl BoardSecrets {
+	/// Secrets a test holds, the JSON object `body` a partition would.
+	#[cfg(all(test, feature = "proxy"))]
+	pub(crate) fn from_body(body: &str) -> Result<Self> {
+		let store = FlashSecretStore::parse_body(body.as_bytes())?;
+		Self(SecretStore::new(store)).xok()
+	}
+
 	/// The board's store.
 	pub fn store(&self) -> &SecretStore { &self.0 }
 

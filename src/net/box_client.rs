@@ -8,9 +8,9 @@
 //! without it, that it tunnels only to the hosts the box allows, and that no
 //! other way off the network exists.
 //!
-//! The box runs with the tests' hosts, `config/box-test.hosts`, which the
-//! hosts below must match: [`PUBLIC_HOST`] by name and [`WILDCARD_DOMAIN`]
-//! by a `*.` rule.
+//! The box runs with the tests' hosts, which `main.bsx`'s `box_client` entity
+//! declares and the hosts below must match: [`PUBLIC_HOST`] by name and
+//! [`WILDCARD_DOMAIN`] by a `*.` rule.
 //!
 //! ```sh
 //! beet board/secrets/box-test/execute      # on the box: the tests' hosts

@@ -16,8 +16,11 @@
 //! `PROXY_CREDENTIAL`, the hex of `H(username:realm:password)`. The proxy
 //! itself is the baked entry, `proxy-box.bsx`.
 //!
+//! The settings are written from the operator's entry, which declares the box
+//! around the frame it serves and includes `box.bsx`, so the hosts are what
+//! the frame reaches (`main.bsx`'s docs).
+//!
 //! ```sh
-//! beet board/secrets/box/execute   # write the box's settings, its hosts config/box.hosts
 //! beet box/flash/execute           # build, flash and monitor
 //! ```
 

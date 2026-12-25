@@ -9,7 +9,7 @@
 //! station's [`Stack`], and nothing else joins them, so a client of the access
 //! point reaches the station's network through an authenticated CONNECT
 //! alone, and only to the hosts the board's
-//! [`ALLOWED_HOSTS`](EspProxyPlugin::ALLOWED_HOSTS) names. Every tunnel ends
+//! [`ALLOWED_HOSTS`](BoardAllowedHosts::SETTING) names. Every tunnel ends
 //! in one `proxy tunnel` log line over RTT, the board's audit of what was
 //! fetched and what was refused.
 
@@ -36,45 +36,15 @@ use embassy_sync::signal::Signal;
 /// serving one.
 pub struct EspProxyPlugin;
 
-impl EspProxyPlugin {
-	/// The board setting naming the hosts the proxy tunnels to, a comma
-	/// separated list of [`HostPattern`], ie `example.org,*.example.com`.
-	pub const ALLOWED_HOSTS: &'static str = "ALLOWED_HOSTS";
-
-	/// The board's [`ALLOWED_HOSTS`](Self::ALLOWED_HOSTS) as the proxy's
-	/// decider, on port `443` alone.
-	///
-	/// ## Errors
-	///
-	/// Errors when the setting is absent, names no host or holds a malformed
-	/// pattern, so a box never serves a list it misread.
-	pub fn allowed_hosts(secrets: &BoardSecrets) -> Result<AllowedHosts> {
-		let hosts = secrets
-			.read_now(Self::ALLOWED_HOSTS)?
-			.expose()
-			.split(',')
-			.map(str::trim)
-			.filter(|host| !host.is_empty())
-			.map(HostPattern::parse)
-			.collect::<Result<Vec<_>>>()?;
-		if hosts.is_empty() {
-			bevybail!("the board's `{}` names no host", Self::ALLOWED_HOSTS);
-		}
-		AllowedHosts::new(hosts).xok()
-	}
-}
-
 impl Plugin for EspProxyPlugin {
 	fn build(&self, app: &mut App) {
 		// installed, not added: `NetPlugin` installs it too beside a router
 		app.install_types::<(ActionPlugin, ProxyServerPlugin)>()
 			.register_type::<BoardSecret>()
 			.register_type::<BoardAllowedHosts>();
+		// a second install, ie a test's second app, would already own it
 		if ProxyServer::set_backend(start_esp_proxy).is_err() {
-			app.world_mut()
-				.handle_command_error::<EspProxyPlugin>(bevyhow!(
-					"a proxy backend was already installed"
-				));
+			warn!("a proxy backend was already installed");
 		}
 	}
 }
@@ -116,37 +86,41 @@ impl BoardSecret {
 	}
 }
 
-/// Puts each tunnel of the [`ProxyServer`] beside it to the board's
-/// [`ALLOWED_HOSTS`](EspProxyPlugin::ALLOWED_HOSTS), on port `443` alone,
-/// logging the hosts it allows. A setting absent or misread fails the proxy
-/// rather than serving a list it misread.
+/// Declares the board's [`ALLOWED_HOSTS`](Self::SETTING) as the
+/// [`AllowedHosts`] of the [`ProxyServer`] beside it, in whichever order the
+/// two land, which decides each tunnel, on port `443` alone, logging the hosts
+/// it allows. An absent or malformed setting is an error, which halts a
+/// firmware on bevy's default handler, ie the proxy box. One whose handler
+/// logs instead is left with an empty [`AllowedHosts`], refusing every host,
+/// where a proxy declaring none would admit any.
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
-#[component(on_add = hook_ext::entity_hook(BoardAllowedHosts::set_decider))]
+#[require(AllowedHosts)]
+#[component(on_add = hook_ext::entity_hook(BoardAllowedHosts::insert_hosts))]
 pub struct BoardAllowedHosts;
 
 impl BoardAllowedHosts {
-	/// Set the proxy's decider from the board's hosts, never in an [`Inert`]
-	/// tree, ie a load check.
-	fn set_decider(entity: &mut EntityCommands) {
+	/// The board setting naming the hosts, a comma separated list of
+	/// [`HostPattern`] ([`AllowedHosts::parse_list`]), ie
+	/// `example.org,*.example.com`, written by the operator's entry from
+	/// what the box encloses.
+	pub const SETTING: &'static str = "ALLOWED_HOSTS";
+
+	/// Insert the board's hosts, never in an [`Inert`] tree, ie a load check.
+	fn insert_hosts(entity: &mut EntityCommands) {
 		entity.queue(|mut entity: EntityWorldMut| -> Result {
 			if Inert::holds(entity.world(), entity.id()) {
 				return Ok(());
 			}
-			let hosts = EspProxyPlugin::allowed_hosts(
+			let secrets =
 				entity.world().get_resource::<BoardSecrets>().ok_or_else(
 					|| bevyhow!("the board has no secrets naming its hosts"),
-				)?,
+				)?;
+			let hosts = AllowedHosts::parse_list(
+				secrets.read_now(Self::SETTING)?.expose(),
 			)?;
-			let names: Vec<_> =
-				hosts.hosts().iter().map(HostPattern::as_str).collect();
-			info!("proxy allows {}", names.join(","));
-			entity
-				.get_mut::<ProxyServer>()
-				.ok_or_else(|| {
-					bevyhow!("`BoardAllowedHosts` needs a `ProxyServer`")
-				})?
-				.decider = Some(SharedDecider::new(hosts));
+			info!("proxy allows {}", hosts.host_list());
+			entity.insert(hosts);
 			Ok(())
 		});
 	}
@@ -238,4 +212,42 @@ fn start_esp_proxy(
 		shutdown.wait().await;
 		Ok(())
 	})
+}
+
+#[cfg(all(test, feature = "router"))]
+mod test {
+	use super::*;
+	use crate::esp32_utils::async_utils::install_async_spawner;
+
+	/// The box's own entry declares the board's hosts on its proxy, whichever
+	/// of the two lands first.
+	#[beet::test]
+	fn the_box_declares_the_boards_hosts() {
+		let entry = include_str!("../../proxy-box.bsx");
+		// declared, never served: the test board serves no access point
+		let unserved = entry.replace(", CallOnReady", "");
+		(unserved.len() < entry.len()).xpect_true();
+		let mut app = App::new();
+		app.add_plugins((
+			CrateCheckPlugin,
+			RouterPlugin,
+			EspProxyPlugin,
+			BakedEntry::bsx(unserved),
+		))
+		.insert_resource(
+			BoardSecrets::from_body(
+				r#"{"ALLOWED_HOSTS":"example.com,*.example.org"}"#,
+			)
+			.unwrap(),
+		);
+		install_async_spawner(&mut app);
+		app.world_mut().spawn(crate_registration!());
+		app.update();
+		app.world_mut()
+			.query_filtered_once::<&AllowedHosts, With<ProxyServer>>()
+			.iter()
+			.map(|hosts| hosts.host_list())
+			.collect::<Vec<_>>()
+			.xpect_eq(alloc::vec!["example.com,*.example.org".to_string()]);
+	}
 }

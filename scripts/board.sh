@@ -17,10 +17,11 @@
 #   station     WIFI_SSID, WIFI_PASSWORD (the home network)
 #   box         the station's, AP_SSID, AP_PASSWORD, PROXY_CREDENTIAL, the
 #               hex of SHA-256(kiosk:proxy:BOX_PROXY_PASSWORD), and
-#               ALLOWED_HOSTS, the hosts the proxy tunnels to, from the tracked
-#               config/box.hosts, never a secret
-#   box-test    the box's, its ALLOWED_HOSTS from config/box-test.hosts, the
-#               hosts box-client's on-device tests reach
+#               ALLOWED_HOSTS, the hosts the proxy tunnels to, never a secret:
+#               the verb sets it to what the box encloses reaches (`Command`'s
+#               `hosts_env`), the frame's in an operator's entry (`box.bsx`)
+#   box-test    the box's, its ALLOWED_HOSTS the hosts box-client's on-device
+#               tests reach, as `main.bsx` declares them
 #   box-client  WIFI_SSID, WIFI_PASSWORD (the box's network), PROXY_USERNAME,
 #               PROXY_PASSWORD
 #
@@ -83,15 +84,12 @@ secrets_partition() {
 	awk -F, '$1 ~ /^secrets *$/ { gsub(/ /, ""); print $4, $5 }' "$dir/table.csv"
 }
 
-# the host patterns of hosts file $1, one per line, `#` comments and blank
-# lines skipped, joined by commas; the box refuses a malformed one at boot
-hosts_list() {
-	local file=$1
-	[[ -f $file ]] || die "no hosts file \`$file\`"
-	local hosts
-	hosts=$(sed -E 's/#.*//; s/[[:space:]]+//g; /^$/d' "$file" | paste -sd, -)
-	[[ -n $hosts ]] || die "\`$file\` names no host"
-	[[ $hosts =~ ^[a-z0-9.*_:,-]+$ ]] || die "\`$file\` holds a character no host pattern has: lowercase names, IP literals and a leading \`*.\`"
+# the ALLOWED_HOSTS the verb set, its host patterns joined by commas, or a
+# refusal; the box refuses a malformed one at boot
+allowed_hosts() {
+	local hosts=${ALLOWED_HOSTS:-}
+	[[ -n $hosts ]] || die "no \`ALLOWED_HOSTS\`: run the box's verb from an entry declaring what it encloses, ie \`box.bsx\`'s"
+	[[ $hosts =~ ^[a-z0-9.*_:,-]+$ ]] || die "\`ALLOWED_HOSTS\` holds a character no host pattern has: lowercase names, IP literals and a leading \`*.\`"
 	printf '%s' "$hosts"
 }
 
@@ -109,9 +107,7 @@ role_body() {
 		jq -cn '{WIFI_SSID: env.WIFI_SSID, WIFI_PASSWORD: env.WIFI_PASSWORD}'
 		;;
 	box | box-test)
-		local hosts_file=config/box.hosts
-		[[ $1 == box-test ]] && hosts_file=config/box-test.hosts
-		ALLOWED_HOSTS=$(hosts_list "$hosts_file")
+		ALLOWED_HOSTS=$(allowed_hosts)
 		WIFI_SSID=$(record WIFI_SSID)
 		WIFI_PASSWORD=$(record WIFI_PASSWORD)
 		AP_SSID=$(record BOX_AP_SSID)

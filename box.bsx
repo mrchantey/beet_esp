@@ -1,0 +1,22 @@
+<!--
+The proxy box's settings, for an operator's entry declaring the box and what
+it encloses: `secrets` writes the board's `box` role (`scripts/board.sh`), its
+`ALLOWED_HOSTS` the hosts the entity it acts on reaches, so the box allows
+exactly what its frame declares. The box's credentials are records of that
+entry's secrets document: `WIFI_SSID` and `WIFI_PASSWORD`, the home network it
+joins, `BOX_AP_SSID` and `BOX_AP_PASSWORD`, the network it serves, and
+`BOX_PROXY_PASSWORD`, the password of the user `kiosk` in the realm `proxy`.
+
+    <Route path="box" {ActionOf($entity:frame)}>
+    	<Instance document="beet-esp/box.bsx"/>
+    </Route>
+
+`secrets` prints its plan, `secrets/execute` writes the board. Building and
+flashing the box stay this repository's (`beet box/flash/execute`).
+-->
+<Route path="secrets" {ExchangeSequence}>
+	<Command exe="bash" args=["scripts/board.sh", "secrets", "box"] cwd="." hosts_env="ALLOWED_HOSTS" {OutcomeOverload}/>
+</Route>
+<Route path="secrets/execute" {ExchangeSequence}>
+	<Command exe="bash" args=["scripts/board.sh", "secrets", "box", "--execute"] cwd="." hosts_env="ALLOWED_HOSTS" {OutcomeOverload}/>
+</Route>
