@@ -72,11 +72,10 @@ pub mod utils;
 #[cfg(feature = "pixel")]
 pub mod surface;
 // ESP-specific scene wiring on top of the upstream scene server (which loads the
-// device's real routes over the wire). Needs beet's no_std router, so gated on
-// `router`.
+// device's real routes over the wire).
 #[cfg(feature = "wifi")]
 pub mod net;
-#[cfg(feature = "router")]
+#[cfg(feature = "scene_server")]
 pub mod scene;
 // One-off capabilities a pushed scene composes, ie the visit counter or the
 // perceive-act body.
@@ -103,7 +102,7 @@ pub mod prelude {
 	pub use crate::main;
 	#[cfg(feature = "device")]
 	pub use crate::runtime::*;
-	#[cfg(feature = "router")]
+	#[cfg(feature = "scene_server")]
 	pub use crate::scene::prelude::*;
 	// Empty unless the scripting layer is enabled; gate to avoid an unused glob.
 	#[cfg(feature = "scripting")]

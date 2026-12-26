@@ -13,6 +13,7 @@
 //! `<LedScript>`/`<AlvikScript>` (script leaves). No non-generic alias components
 //! stand in for them.
 
+#[cfg(feature = "router")]
 use alloc::string::String;
 use beet::exports::bevy::ecs::error::ErrorContext;
 use beet::prelude::*;
@@ -21,20 +22,18 @@ use core::sync::atomic::Ordering;
 
 pub mod prelude {
 	pub use super::EspScenePlugin;
-	#[cfg(all(feature = "led", feature = "quickjs"))]
+	#[cfg(all(feature = "led", feature = "quickjs", feature = "router"))]
 	pub use super::LedScript;
+	#[cfg(feature = "router")]
 	pub use super::RouteAction;
 	#[cfg(feature = "led")]
 	pub use super::reset_leds;
 }
 
-/// Registers the firmware's scene capabilities on top of the upstream
-/// [`SceneManagementPlugin`]: the upstream [`Route`] template (which [`RouterPlugin`]
-/// only registers under `std`), the [`RouteAction`] path binder, the
-/// [`ScriptState`] a stateful script threads, and the [`ResetScene`] handler for
-/// the on-board LED (and, under `alvik`, the robot). The `Sequence`/`Repeat` and
-/// `EndInDuration` types are covered by [`RouterPlugin`]/[`ActionPlugin`]; the
-/// typed `Script` and its runtime come from beet_action.
+/// The firmware's scene server: the upstream [`SceneServerPlugin`], and an
+/// unhandled error returning the hardware to rest through its [`ResetScene`],
+/// which turns the on-board LED off. With `router`, every route, action and
+/// behavior a pushed scene may name as well.
 pub struct EspScenePlugin;
 
 impl Plugin for EspScenePlugin {
@@ -47,31 +46,38 @@ impl Plugin for EspScenePlugin {
 		if app.get_error_handler().is_none() {
 			app.set_error_handler(reset_on_unhandled_error);
 		}
-		app.add_systems(Update, trigger_reset_on_error);
-		app.add_plugins(SceneManagementPlugin)
-			// upstream's `<Route path=".." {handler}/>` template — registered here
-			// because `RouterPlugin` only registers it on a `std` target.
-			.install_types::<Route>()
-			.register_type::<RouteAction>()
-			// The behaviour-tree delay leaf. Registered already by `ActionPlugin`,
-			// but augment its registration with `ReflectDefault` so a partial
-			// `<EndInDuration duration="50ms"/>` patch (only the duration) merges
-			// over `EndInDuration::default()` (value = `Outcome::PASS`) on load.
-			.register_type::<EndInDuration<(), Outcome>>()
-			.register_type_data::<EndInDuration<(), Outcome>, ReflectDefault>();
-		// The persistent state every stateful script step threads.
-		#[cfg(feature = "scripting")]
-		app.register_type::<crate::scripting::ScriptState>();
-		// The LED script step, carrying its own source, and the `<LedScript>`
-		// authoring template over it.
-		#[cfg(all(feature = "led", feature = "quickjs"))]
-		app.register_type::<crate::scripting::LedScriptStep>()
-			.install_types::<LedScript>();
+		app.add_systems(Update, trigger_reset_on_error)
+			.install_types::<SceneServerPlugin>();
 		#[cfg(feature = "led")]
 		app.add_observer(reset_leds);
-		#[cfg(feature = "alvik")]
-		app.add_plugins(crate::alvik::scenes::AlvikScenePlugin);
+		#[cfg(feature = "router")]
+		app.add_plugins(scene_vocabulary);
 	}
+}
+
+/// Everything a pushed scene may name beyond its server: beet's routes, actions
+/// and behaviors, and the firmware's own [`RouteAction`], [`LedScript`] and
+/// `ScriptState`, the Alvik's scenes with it.
+#[cfg(feature = "router")]
+fn scene_vocabulary(app: &mut App) {
+	app.add_plugins((RouterPlugin, SceneManagementPlugin))
+		.register_type::<RouteAction>()
+		// The behaviour-tree delay leaf. Registered already by `ActionPlugin`,
+		// but augment its registration with `ReflectDefault` so a partial
+		// `<EndInDuration duration="50ms"/>` patch (only the duration) merges
+		// over `EndInDuration::default()` (value = `Outcome::PASS`) on load.
+		.register_type::<EndInDuration<(), Outcome>>()
+		.register_type_data::<EndInDuration<(), Outcome>, ReflectDefault>();
+	// The persistent state every stateful script step threads.
+	#[cfg(feature = "scripting")]
+	app.register_type::<crate::scripting::ScriptState>();
+	// The LED script step, carrying its own source, and the `<LedScript>`
+	// authoring template over it.
+	#[cfg(all(feature = "led", feature = "quickjs"))]
+	app.register_type::<crate::scripting::LedScriptStep>()
+		.install_types::<LedScript>();
+	#[cfg(feature = "alvik")]
+	app.add_plugins(crate::alvik::scenes::AlvikScenePlugin);
 }
 
 /// Generic [`ResetScene`] handler: turn every LED off and stop its fade.
@@ -128,6 +134,7 @@ fn trigger_reset_on_error(mut commands: Commands) {
 /// `SlotTarget`, but a behaviour-tree route needs its tree as a *direct* ECS child
 /// for [`SpawnAction`] to find and run it — so this stays a plain component whose
 /// markup children build as real children.
+#[cfg(feature = "router")]
 #[derive(Debug, Default, Component, Reflect)]
 #[reflect(Component, Default)]
 #[component(on_add = route_action_on_add)]
@@ -138,6 +145,7 @@ pub struct RouteAction {
 
 /// Insert `(PathPartial, SpawnAction)` from the declared path, turning the entity
 /// into a scene route whose child tree runs on call.
+#[cfg(feature = "router")]
 fn route_action_on_add(mut world: DeferredWorld, cx: HookContext) {
 	let path = world
 		.entity(cx.entity)
@@ -158,7 +166,7 @@ fn route_action_on_add(mut world: DeferredWorld, cx: HookContext) {
 ///
 /// The script is JavaScript, run by the embedded QuickJS engine. Mirrors
 /// upstream's `ScriptRoute` template (see `beet::router`).
-#[cfg(all(feature = "led", feature = "quickjs"))]
+#[cfg(all(feature = "led", feature = "quickjs", feature = "router"))]
 #[template]
 pub fn LedScript(script: String) -> impl Bundle {
 	crate::scripting::LedScriptStep { script }

@@ -71,7 +71,7 @@ test:
 
 # The M5StickS3's on-device tests.
 test-m5-stick-s3:
-	. ./esp-env.sh && cargo test -p beet_esp --lib --no-default-features --features m5_stick_s3
+	scripts/board.sh test m5-stick-s3
 
 # Every build target without a board: the on-device test binary, the firmware
 # variants the example scenes need, the proxy box, each example still Rust under
@@ -96,14 +96,14 @@ check-all:
 	gate build
 	gate build --features alvik
 	gate build --features alvik,sockets
+	gate build --no-default-features --features m5_stick_s3,scene_server,quickjs
 	gate build --features mdns,sockets
 	gate build --features proxy --bin proxy-box
 	# the examples that stay Rust
 	gate build --no-default-features --features device,led --example led_scan
 	gate build --no-default-features --features ble --example bluetooth-client
 	gate build --no-default-features --features device,quickjs --example scripting_bench
-	gate build --no-default-features --features m5_stick_s3 --example counter
-	gate test -p beet_esp --lib --no-run --no-default-features --features m5_stick_s3
+	gate test -p beet_esp --lib --no-run --no-default-features --features m5_stick_s3,scene_server,quickjs
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features --features led,alvik,router
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features
 	echo "PASS check-all"
@@ -120,6 +120,7 @@ check-firmware:
 	if [ ! -f .env ]; then set -a; . ./.env.example; set +a; fi
 	scripts/board.sh build beet_esp alvik
 	scripts/board.sh build beet_esp devkit
+	scripts/board.sh build beet_esp m5-stick-s3
 	scripts/board.sh build proxy-box
 
 # The full suite without a board, as beet's `test-all` is its own, run each

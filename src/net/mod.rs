@@ -162,14 +162,13 @@ impl Plugin for WifiPlugin {
 		//
 		// Both the server drain and the client `run_local` path go through
 		// beet's async bridge, which needs `AsyncPlugin` (it inserts the
-		// `AsyncWorld` resource) and `RunPlugin`. `RouterPlugin` also adds
-		// these, but a plain client/server app has no router, so add them here
-		// too. `install_types` installs a plugin only when absent, so it is safe
-		// when both are present.
+		// `AsyncWorld` resource). `RouterPlugin` also adds it, but a plain
+		// client/server app has no router, so add it here too. `install_types`
+		// installs a plugin only when absent, so it is safe when both are
+		// present.
 		#[cfg(feature = "action")]
 		{
-			app.install_types::<RunPlugin>()
-				.install_types::<AsyncPlugin>()
+			app.install_types::<AsyncPlugin>()
 				.add_plugins(http_server::http_server_plugin);
 		}
 
@@ -216,7 +215,7 @@ fn start_wifi(world: &mut World) {
 	let station = match station_config(&secrets) {
 		Ok(station) => station,
 		Err(err) => {
-			world.handle_command_error::<WifiPlugin>(err);
+			error!("no Wi-Fi: {err}, so the board runs with no network");
 			return;
 		}
 	};
@@ -228,7 +227,9 @@ fn start_wifi(world: &mut World) {
 						RadioConfig::AccessPointStation(station, access_point)
 					}
 					Err(err) => {
-						world.handle_command_error::<WifiPlugin>(err);
+						error!(
+							"no access point: {err}, so the board runs with no network"
+						);
 						return;
 					}
 				},

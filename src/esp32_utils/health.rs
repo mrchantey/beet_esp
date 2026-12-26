@@ -227,7 +227,8 @@ struct HealthState {
 	growth_streak: u32,
 }
 
-/// Logs heap + stack usage at startup and every [`REPORT_SECS`], flagging heap
+/// Logs heap + stack usage and the mean frame time at startup and every
+/// [`REPORT_SECS`], flagging heap
 /// growth (leaks) and low stack headroom (overflow risk).
 ///
 /// Add it after [`Esp32Plugin`](crate::esp32_plugin::Esp32Plugin). The boot
@@ -277,18 +278,29 @@ fn capture_baseline(mut state: ResMut<HealthState>) {
 fn report(
 	mut state: ResMut<HealthState>,
 	mut last_tick: Local<Option<Instant>>,
+	mut frames: Local<u32>,
 ) {
 	let now = Instant::now();
+	*frames += 1;
 	let due = last_tick.is_none_or(|t| (now - t).as_secs() >= REPORT_SECS);
 	if !due {
 		return;
 	}
+	let frame_ms = last_tick
+		.map(|last| (now - last).as_millis() / u64::from(*frames))
+		.unwrap_or_default();
 	*last_tick = Some(now);
+	*frames = 0;
 
 	let snap = snapshot();
 	state.reports += 1;
 
-	info!("── health #{} (up {} s) ──", state.reports, now.as_secs());
+	info!(
+		"── health #{} (up {} s, a frame every {} ms) ──",
+		state.reports,
+		now.as_secs(),
+		frame_ms
+	);
 	info!("{}", esp_alloc::HEAP.stats());
 	info!(
 		"stack: peak {} / {} B used, min headroom {} B",

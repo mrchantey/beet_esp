@@ -92,6 +92,10 @@ The chip's `BTN_CFG_1` (`0x49`) bit 7 locks download mode out, recoverable only 
 | Peripheral misbehaves / DMA never completes after a refactor   | A driver was dropped or `mem::forget`-ten unexpectedly. Don't forget drivers; keep them alive for the transfer's duration. |
 | `Async` driver breaks when moved across cores                  | Async drivers aren't `Send`. Move the `Blocking` version, then `.into_async()` on the target core.           |
 
+### `DivideByZero` at a division its code guards
+
+`Exception occurred on ProCpu 'DivideByZero'`, where Rust would panic with a message of its own, is a division the compiler moved ahead of its guard: the Xtensa backend hoists a `quou` that several branches of a `match` share above them, the zero check included, and the instruction traps. Read the trace for the source line, then return before the `match` where the divisor is zero.
+
 ### Device client to a same-subnet LAN peer resets (`ConnectionReset`)
 
 Symptom: an outbound `Request::get(...)` from the device to another host on its

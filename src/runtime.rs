@@ -5,8 +5,8 @@ use crate::prelude::*;
 use beet::prelude::*;
 
 /// Adds the chip bring-up and each capability plugin the enabled features
-/// allow: Wi-Fi with the `.env` static IP, the router and scene server, the
-/// on-board LED or the Alvik, scripting's registrations and the
+/// allow: Wi-Fi with the `.env` static IP, the scene server and router, the
+/// on-board LED, the Alvik or the M5StickS3, scripting's registrations and the
 /// [`extra`](crate::extra) pieces. What runs is the entry's: pair it with a
 /// [`BakedEntry`], as `src/main.rs` does with `firmware.bsx`.
 ///
@@ -22,13 +22,15 @@ impl Plugin for EspRuntimePlugin {
 		#[cfg(feature = "wifi")]
 		app.add_plugins(WifiPlugin::default().with_env_static_ip());
 		// the scene server and the `$entity` and `$res` bindings a scene binds by
-		#[cfg(feature = "router")]
-		app.add_plugins((RouterPlugin, EspScenePlugin))
+		#[cfg(feature = "scene_server")]
+		app.add_plugins(EspScenePlugin)
 			.install_types::<RecordPlugin>();
 		#[cfg(feature = "led")]
 		app.install_types::<LedPlugin>();
 		#[cfg(feature = "alvik")]
 		app.add_plugins(AlvikPlugin);
+		#[cfg(feature = "m5_stick_s3")]
+		app.add_plugins(M5StickS3Plugin);
 		#[cfg(feature = "action")]
 		app.add_plugins(ExtraPlugin);
 	}
@@ -53,14 +55,15 @@ mod test {
 	}
 
 	/// [`check`] each scene named, relative to `examples/`.
+	#[cfg(any(feature = "led", feature = "router"))]
 	macro_rules! check_examples {
 		($($path:literal),* $(,)?) => {
 			$(check(include_str!(concat!("../examples/", $path)));)*
 		};
 	}
 
-	/// The firmware binary always builds with `router`.
-	#[cfg(feature = "router")]
+	/// The firmware binary always builds with `scene_server`.
+	#[cfg(feature = "scene_server")]
 	#[beet::test]
 	fn firmware_loads() { check(include_str!("../firmware.bsx")); }
 
@@ -78,9 +81,10 @@ mod test {
 		app.world_mut().flush();
 	}
 
+	#[cfg(any(feature = "led", feature = "router"))]
 	#[beet::test]
 	fn examples_load() {
-		#[cfg(feature = "action")]
+		#[cfg(feature = "router")]
 		check_examples!("app/behavior-tree.bsx");
 		#[cfg(feature = "led")]
 		check_examples!("led/blinky.bsx");

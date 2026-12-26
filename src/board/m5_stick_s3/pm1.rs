@@ -29,7 +29,7 @@ pub struct M5Pm1 {
 }
 
 /// The power button of the board's [`M5Pm1`], its state read from the
-/// chip's `BTN_STATUS`, a [`Button`](crate::surface::Button)'s driver. Its
+/// chip's `BTN_STATUS`, a [`SurfaceButton`](crate::surface::SurfaceButton)'s driver. Its
 /// clicks are patterns of those edges: the chip's own click events never
 /// arrive without an IRQ pin, which the M5StickS3 wires none of.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]

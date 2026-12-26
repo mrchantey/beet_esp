@@ -73,6 +73,9 @@ impl Drop for StopOnDrop {
 	fn drop(&mut self) { self.0.signal(()); }
 }
 
+/// How often a server with no network yet looks for one.
+const STACK_POLL: core::time::Duration = core::time::Duration::from_millis(100);
+
 /// beet's server backend hook (see [`HttpServer::set_backend`]): run on the async
 /// layer with an [`AsyncEntity`], mirroring `HttpServer::start_mini`.
 ///
@@ -107,10 +110,11 @@ fn start_esp_server(
 		let stop: StopSignal = Arc::new(Signal::new());
 		let _stop_on_drop = StopOnDrop(stop.clone());
 
-		// The facet may start before `start_wifi` has published the Stack. Each
-		// `world().with(..)` round-trips a full sync window, so this naturally
-		// polls one frame at a time until the Stack appears, then spawns the
-		// accept loop from inside the window (we are on the embassy thread there).
+		// The facet may start before `start_wifi` has published the Stack, and a
+		// board with no network never publishes one. So sleep between looks: a
+		// `world().with(..)` completes inside the sync point it is awaited in, and
+		// a loop of them alone never lets the frame end. The accept loop spawns
+		// inside the window, on the embassy thread.
 		loop {
 			let stop = stop.clone();
 			#[cfg(feature = "mdns")]
@@ -149,6 +153,7 @@ fn start_esp_server(
 			if started {
 				break;
 			}
+			time_ext::sleep(STACK_POLL).await;
 		}
 		shutdown.wait().await;
 		Ok(())

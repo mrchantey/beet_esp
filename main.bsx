@@ -17,10 +17,10 @@ Two kinds of verb:
   - firmware lifecycle (build/flash/monitor): the scene server firmware, over
     `scripts/board.sh`. `flash` is followed by `monitor`, so a flash drops
     straight into the RTT log stream. `--board` names the board it is built
-    for: `alvik` (the default) or `devkit`, a bare ESP32-S3.
+    for: `alvik` (the default), `m5-stick-s3` or `devkit`, a bare ESP32-S3.
 
-        beet build                  # compile the Alvik firmware
-        beet flash --board=devkit   # build + flash over USB, then monitor
+        beet build                       # compile the Alvik firmware
+        beet flash --board=m5-stick-s3   # build + flash over USB, then monitor
         beet monitor    # tail the running firmware's RTT output (Ctrl-C to detach)
 
   - test server (socket-server): run the host WebSocket echo server the

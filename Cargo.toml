@@ -19,15 +19,15 @@ default-run  = "beet_esp"
 [lib]
 harness = false
 
-# The default binary: the scene-server firmware (`cargo run`). Needs the LED +
-# router stack; the `default` feature set turns these on, and an Alvik build adds
-# `alvik` on top. Skipped for feature combos that omit them.
+# The default binary: the scene-server firmware (`cargo run`). Needs only the
+# scene server; the `default` feature set adds the router's vocabulary and the
+# LED, and an Alvik build `alvik` on top. Skipped for feature combos without it.
 # `test = false`: the firmware never exits, so it must not become a `cargo test`
 # target (it would flash and hang); the lib holds the device test entry instead.
 [[bin]]
 name              = "beet_esp"
 path              = "src/main.rs"
-required-features = ["device", "led", "router", "wifi"]
+required-features = ["device", "scene_server"]
 test              = false
 
 # The proxy box: an access point serving nothing but DHCP, SNTP and beet's
@@ -90,12 +90,14 @@ device = [
 # components compile on the host; the RMT driver compiles only under `device`.
 led = []
 # A board's display and buttons as a beet pixel surface and its controls (the
-# `surface` module): beet's no_std `pixel`, mipidsi for the display's
-# controller over SPI.
+# `surface` module): beet's no_std `pixel`, the theme and widgets a document
+# names, and mipidsi for the display's controller over SPI.
 pixel = [
   "device",
   "beet/pixel",
-  "beet/rsx",
+  "beet/style",
+  "beet/template",
+  "beet/ui",
   "dep:mipidsi",
   "dep:embedded-hal-bus",
   "dep:embedded-graphics-core",
@@ -141,12 +143,15 @@ random = ["device", "beet/rand"]
 # `BeetAsyncSyncPoint` driver the behavior_tree example drives. No extra esp
 # crates — just turns on more of beet. Kept opt-in so non-action builds stay lean.
 action = ["beet/action"]
-# beet_router on this no_std target: the route types/actions and their reflect
-# registrations. Pulls beet's no_std router (`router_embedded`) plus the `action`
-# async layer it dispatches on. Deliberately does NOT pull `wifi`: the route
-# *types* are host-compilable, while *serving* them needs the `wifi` HTTP server,
-# which the firmware enables on top. See `examples/ecs_router.rs`.
-router = ["action", "beet/router_embedded"]
+# The server a scene is pushed to, and no more vocabulary than its own entry
+# names (`SceneServerPlugin`), so a board short of flash holds only what its
+# scenes use. Pulls beet's no_std router (`router_embedded`) plus the `action`
+# async layer it dispatches on. Deliberately does NOT pull `wifi`: its types are
+# host-compilable, while *serving* them needs the `wifi` HTTP server, which any
+# `device` build holds.
+scene_server = ["action", "beet/router_embedded"]
+# Every route, action and behavior a pushed scene may name, on the scene server.
+router = ["scene_server"]
 mdns = ["wifi", "action", "embassy-net/multicast", "beet/mdns"]
 # beet's no_std WebSocket socket core + this crate's esp `Socket::connect`
 # transport (the `net::socket_client` module). Needs `wifi` (the TCP stack) and
@@ -186,8 +191,8 @@ box_client = ["tls", "clock", "action", "random", "beet/proxy"]
 
 # The examples are scenes (`examples/<group>/*.bsx`), pushed to a running
 # firmware with `beet load`. These few stay Rust, each saying why in its header:
-# a GPIO diagnostic, the BLE driver itself, a measurement a scene would distort,
-# and the M5StickS3's counter, its document authored in Rust.
+# a GPIO diagnostic, the BLE driver itself, and a measurement a scene would
+# distort.
 
 [[example]]
 name             = "led_scan"
@@ -198,14 +203,6 @@ required-features = ["device", "led"]
 name             = "bluetooth-client"
 path             = "examples/net/bluetooth-client.rs"
 required-features = ["ble"]
-
-# --- examples/m5 ---
-# The counter on the M5StickS3:
-# `cargo run --release --no-default-features --features m5_stick_s3 --example counter`.
-[[example]]
-name             = "counter"
-path             = "examples/m5/counter.rs"
-required-features = ["m5_stick_s3"]
 
 [[example]]
 name             = "scripting_bench"

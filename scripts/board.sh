@@ -9,6 +9,7 @@
 #   board.sh flash <bin> [board] [--execute]
 #                                         build, then flash bootloader, table and app
 #   board.sh monitor <bin>                stream a running firmware's RTT log
+#   board.sh test <board>                 run the on-device tests as its firmware is built
 #
 # The secrets come from the launch's environment, where `main.bsx`'s
 # `<Secrets/>` loads `secrets.toml`'s records, and reach the board alone: the
@@ -26,8 +27,8 @@
 #   box-client  WIFI_SSID, WIFI_PASSWORD (the box's network), PROXY_USERNAME,
 #               PROXY_PASSWORD
 #
-# The boards the scene server, `beet_esp`, is built for: `alvik` and `devkit`, a
-# bare ESP32-S3. The proxy box is built for one.
+# The boards the scene server, `beet_esp`, is built for: `alvik`, `m5-stick-s3`
+# and `devkit`, a bare ESP32-S3. The proxy box is built for one.
 #
 # With more than one probe connected, name the board with probe-rs's own
 # `PROBE_RS_PROBE=<VID:PID:serial>`, from `probe-rs list`.
@@ -204,10 +205,23 @@ features() {
 	case $1:${2:-} in
 	proxy-box:) echo "--features proxy" ;;
 	beet_esp:alvik) echo "--features alvik,mdns,secure,sockets" ;;
+	# 8 MB of flash, so what a document on its display names and no more
+	beet_esp:m5-stick-s3) echo "--no-default-features --features m5_stick_s3,scene_server,quickjs" ;;
 	beet_esp:devkit) echo "" ;;
 	proxy-box:*) die "\`proxy-box\` is built for one board, name none" ;;
-	beet_esp:*) die "unknown board \`${2:-}\`: alvik or devkit" ;;
+	beet_esp:*) die "unknown board \`${2:-}\`: alvik, m5-stick-s3 or devkit" ;;
 	*) die "unknown firmware \`$1\`: proxy-box or beet_esp" ;;
+	esac
+}
+
+# the cargo config board $1 builds with: the stick's 8 MB flash holds its
+# firmware only when built for size, std's own code included, its frames slower
+# for it
+profile() {
+	case ${1:-} in
+	m5-stick-s3)
+		echo "--config profile.release.opt-level=\"z\" --config unstable.build-std-features=[\"optimize_for_size\"]"
+		;;
 	esac
 }
 
@@ -223,8 +237,23 @@ build() {
 	local cargo=cargo
 	command -v cargo-queue >/dev/null && cargo=cargo-queue
 	# shellcheck disable=SC2086
-	$cargo build --release --bin "$bin" $features
+	$cargo build --release --bin "$bin" $features $(profile "${2:-}")
 	check_size "$bin" "${2:-}"
+}
+
+# the on-device tests of board $1's firmware, built as it ships
+test_board() {
+	local board=${1:?board} args
+	args="--release -p beet_esp --lib $(features beet_esp "$board") $(profile "$board")"
+	. ./esp-env.sh
+	require_probe
+	local cargo=cargo
+	command -v cargo-queue >/dev/null && cargo=cargo-queue
+	# built in its turn, then run outside the queue
+	# shellcheck disable=SC2086
+	$cargo test $args --no-run
+	# shellcheck disable=SC2086
+	cargo test $args
 }
 
 # refuse a built firmware larger than the app partition of the layout it
@@ -246,6 +275,19 @@ check_size() {
 	}
 	rm -f "$image"
 	echo "\`$bin\`${board:+ for \`$board\`}: $(grep "^App/part" <<<"$report")"
+	local budget used
+	budget=$(budget "$board")
+	used=$(sed -nE 's|^App/part[^0-9]*([0-9,]+)/.*|\1|p' <<<"$report" | tr -d ,)
+	[[ -z $budget ]] || ((used <= budget)) ||
+		die "\`$bin\` for \`$board\` is $used bytes, over its budget of $budget: cut what it holds"
+}
+
+# the most bytes board $1's firmware may be, for a board held under its
+# partition so a feature it gains has room to land
+budget() {
+	case $1 in
+	m5-stick-s3) echo 8000000 ;;
+	esac
 }
 
 flash() {
@@ -284,5 +326,9 @@ secrets | build | flash | monitor)
 	shift
 	"$command" "$@"
 	;;
-*) die "usage: board.sh secrets <role> [--execute] | build <bin> [board] | flash <bin> [board] [--execute] | monitor <bin>" ;;
+test)
+	shift
+	test_board "$@"
+	;;
+*) die "usage: board.sh secrets <role> [--execute] | build <bin> [board] | flash <bin> [board] [--execute] | monitor <bin> | test <board>" ;;
 esac

@@ -13,6 +13,9 @@ convenience a push swaps out, never a lock-in.
 On the Alvik the robot is the root and the server one of its children, so a
 pushed behavior resolves its agent to the robot by root-ancestor fallback, and
 a binding like `$entity:AlvikRobot/RobotPose` finds it by component.
+
+On the M5StickS3 the display is the root, so a pushed document renders on it
+and its buttons are the document's, through the bindings the board ships.
 -->
 <Alvik bx:cfg="feature:beet_esp/alvik">
 	<AlvikLed side="Left"/>
@@ -32,8 +35,15 @@ a binding like `$entity:AlvikRobot/RobotPose` finds it by component.
 		</Router>
 	</HttpServer>
 </Alvik>
+<M5StickS3 bx:cfg="feature:beet_esp/m5_stick_s3">
+	<HttpServer {CallOnReady}>
+		<Router {RequestLogger}>
+			<SceneServer/>
+		</Router>
+	</HttpServer>
+</M5StickS3>
 <!-- a bare ESP32 breakout: the on-board WS2812 and the scene server -->
-<Entity bx:cfg="!feature:beet_esp/alvik">
+<Entity bx:cfg="!feature:beet_esp/alvik && !feature:beet_esp/m5_stick_s3">
 	<Ws2812Led/>
 	<HttpServer {CallOnReady}>
 		<Router {RequestLogger}>

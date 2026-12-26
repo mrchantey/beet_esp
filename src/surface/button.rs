@@ -15,14 +15,14 @@ use esp_hal::gpio::Pull;
 #[derive(Debug, Clone, PartialEq, Component, Reflect)]
 #[reflect(Component)]
 #[require(ButtonReading)]
-pub struct Button {
+pub struct SurfaceButton {
 	/// The control its presses are, by name.
 	pub control: ControlName,
 	/// The surface whose control it is.
 	pub surface: Entity,
 }
 
-impl Button {
+impl SurfaceButton {
 	/// How long a read must hold before it is a press or a release.
 	pub const DEBOUNCE: Duration = Duration::from_millis(20);
 
@@ -35,7 +35,7 @@ impl Button {
 	}
 }
 
-/// What a [`Button`]'s driver last read and what held long enough to count.
+/// What a [`SurfaceButton`]'s driver last read and what held long enough to count.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Component, Reflect)]
 #[reflect(Component)]
 pub struct ButtonReading {
@@ -60,7 +60,7 @@ impl ButtonReading {
 	pub fn pressed(&self) -> bool { self.pressed }
 }
 
-/// The driver of a [`Button`] on a GPIO pin, read active low with the pin's
+/// The driver of a [`SurfaceButton`] on a GPIO pin, read active low with the pin's
 /// pull-up, as the M5 boards wire theirs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component)]
@@ -96,12 +96,12 @@ pub fn read_gpio_buttons(
 	}
 }
 
-/// Presses or releases the control of each [`Button`] whose raw read held
-/// for [`Button::DEBOUNCE`]. A control no claim names is no entity, so its
+/// Presses or releases the control of each [`SurfaceButton`] whose raw read held
+/// for [`SurfaceButton::DEBOUNCE`]. A control no claim names is no entity, so its
 /// press is dropped, as a key no document binds is.
 pub fn debounce_buttons(
 	time: Res<Time>,
-	mut buttons: Query<(&Button, &mut ButtonReading)>,
+	mut buttons: Query<(&SurfaceButton, &mut ButtonReading)>,
 	surfaces: Query<&Controls>,
 	controls: Query<&Control>,
 	mut commands: Commands,
@@ -109,7 +109,7 @@ pub fn debounce_buttons(
 	let now = time.elapsed();
 	for (button, mut reading) in buttons.iter_mut() {
 		if reading.raw == reading.pressed
-			|| now.saturating_sub(reading.changed_at) < Button::DEBOUNCE
+			|| now.saturating_sub(reading.changed_at) < SurfaceButton::DEBOUNCE
 		{
 			continue;
 		}

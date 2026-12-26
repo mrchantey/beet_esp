@@ -9,6 +9,8 @@ beet dump                             # print the device's current scene
 beet clear                            # despawn it and reset the hardware
 ```
 
+A document from beet's site is a scene too: on the M5StickS3, `beet load ../beet/site/routes/docs/design/counter.bsx` shows the counter its site serves on the stick's display, the front button its `PrimaryInput` and the side its `SecondaryInput`.
+
 Each scene opens with the `<RequireCfg/>` naming the firmware features it needs, so a push to a firmware lacking one is refused naming it. `just firmware <features>` builds a variant, ie `just firmware alvik,sockets`. A scene running on load carries `{RunOnReady}`, one reacting to an event `{RunOn<E>}`, and one installing a route `<RouteAction path="..">`, run with `beet run`.
 
 ## Layout
@@ -23,7 +25,6 @@ Each scene opens with the `<RequireCfg/>` naming the firmware features it needs,
 - `app/` beet on the device: `behavior-tree`, `ecs-router` (scripted routes and a visit counter) and `kitchen-sink` (LED, routes and fetch together).
 - `net/` the network: `http-client`, `http-server`, `mdns-browser`, `mdns-server` and `socket-client`. `bluetooth-client.rs` stays Rust, the BLE driver itself.
 - `scripting/` QuickJS: `scripting` and `scripting-watchdog`. `scripting_bench.rs` stays Rust, a measurement a scene would distort.
-- `m5/` the M5Stack StickS3 probes, Rust.
 
 ## Authoring scenes
 
@@ -36,4 +37,4 @@ The firmware adds its own leaves and pieces, each reflectable:
 - `src/scene.rs` and `src/alvik/scenes.rs`: the `<RouteAction>` binder and the `<LedScript>` and `<AlvikScript>` JavaScript leaves.
 - `src/extra/`: one-off pieces, the `{CountVisit}` counter, the `{GreetEcho}` socket greeter and the perceive-act body.
 
-The firmware dev loop is `../main.bsx`'s `build`, `flash` and `monitor` routes, each a `<Command>` over `../scripts/board.sh`, `--board` naming the board (`alvik` by default, or `devkit`).
+The firmware dev loop is `../main.bsx`'s `build`, `flash` and `monitor` routes, each a `<Command>` over `../scripts/board.sh`, `--board` naming the board (`alvik` by default, `m5-stick-s3` or `devkit`).
