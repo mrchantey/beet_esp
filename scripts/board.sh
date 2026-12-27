@@ -6,6 +6,8 @@
 #   board.sh secrets <role> [--execute]   write the role's secrets partition
 #   board.sh build <bin> [board]          build a firmware, refusing one over its
 #                                         board's app partition
+#   board.sh check <bin> [board]          build as a step of a suite, never queuing and
+#                                         refusing a warning
 #   board.sh flash <bin> [board] [--execute]
 #                                         build, then flash bootloader, table and app
 #   board.sh monitor <bin>                stream a running firmware's RTT log
@@ -241,6 +243,18 @@ build() {
 	check_size "$bin" "${2:-}"
 }
 
+# `build` as a step of a suite: in the turn the suite was given, never queuing
+# again behind other builds, and refusing a warning
+check() {
+	local bin=${1:?bin} features log
+	features=$(features "$bin" "${2:-}")
+	. ./esp-env.sh
+	# shellcheck disable=SC2086
+	log=$(cargo build --release --bin "$bin" $features $(profile "${2:-}") 2>&1) || die "$log"
+	! grep -qE '^(warning|error)' <<<"$log" || die "$log"
+	check_size "$bin" "${2:-}"
+}
+
 # the on-device tests of board $1's firmware, built as it ships
 test_board() {
 	local board=${1:?board} args
@@ -322,7 +336,7 @@ monitor() {
 
 command=${1:-}
 case $command in
-secrets | build | flash | monitor)
+secrets | build | check | flash | monitor)
 	shift
 	"$command" "$@"
 	;;
@@ -330,5 +344,5 @@ test)
 	shift
 	test_board "$@"
 	;;
-*) die "usage: board.sh secrets <role> [--execute] | build <bin> [board] | flash <bin> [board] [--execute] | monitor <bin> | test <board>" ;;
+*) die "usage: board.sh secrets <role> [--execute] | build <bin> [board] | check <bin> [board] | flash <bin> [board] [--execute] | monitor <bin> | test <board>" ;;
 esac

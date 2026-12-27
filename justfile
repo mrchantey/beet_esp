@@ -73,10 +73,10 @@ test:
 test-m5-stick-s3:
 	scripts/board.sh test m5-stick-s3
 
-# Every build target without a board: the on-device test binary, the firmware
-# variants the example scenes need, the proxy box, each example still Rust under
-# exactly its `required-features`, and the host-compiled scene types. Fails on
-# the first error or warning.
+# What builds without a board beside the boards' own firmware (`check-firmware`):
+# the on-device test binary, the firmware variants the example scenes need, each
+# example still Rust under exactly its `required-features`, and the host-compiled
+# scene types. Fails on the first error or warning.
 check-all:
 	#!/usr/bin/env bash
 	set -euo pipefail
@@ -93,12 +93,9 @@ check-all:
 	gate test -p beet_esp --lib --no-run --features box_client
 	gate test -p beet_esp --lib --no-run --features proxy
 	# the firmware variants the example scenes need
-	gate build
 	gate build --features alvik
 	gate build --features alvik,sockets
-	gate build --no-default-features --features m5_stick_s3,scene_server,quickjs
 	gate build --features mdns,sockets
-	gate build --features proxy --bin proxy-box
 	# the examples that stay Rust
 	gate build --no-default-features --features device,led --example led_scan
 	gate build --no-default-features --features ble --example bluetooth-client
@@ -114,14 +111,15 @@ check-documents:
 	just beet check .
 
 # Each board's release firmware, held to the app partition it is flashed into.
+# Fails on the first error or warning.
 check-firmware:
 	#!/usr/bin/env bash
 	set -euo pipefail
 	if [ ! -f .env ]; then set -a; . ./.env.example; set +a; fi
-	scripts/board.sh build beet_esp alvik
-	scripts/board.sh build beet_esp devkit
-	scripts/board.sh build beet_esp m5-stick-s3
-	scripts/board.sh build proxy-box
+	scripts/board.sh check beet_esp alvik
+	scripts/board.sh check beet_esp devkit
+	scripts/board.sh check beet_esp m5-stick-s3
+	scripts/board.sh check proxy-box
 
 # The full suite without a board, as beet's `test-all` is its own, run each
 # night on main. The on-device `test` needs an ESP32-S3 attached.
