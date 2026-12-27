@@ -7,7 +7,14 @@ fn main() {
 	// it boots through `#[esp_hal::main]` like the firmware, so it just needs
 	// `linkall.x` below — not the old `embedded-test.x` (that crate is gone).
 	// make sure linkall.x is the last linker script (otherwise might cause problems with flip-link)
-	println!("cargo:rustc-link-arg=-Tlinkall.x");
+	if for_the_chip() {
+		println!("cargo:rustc-link-arg=-Tlinkall.x");
+	}
+}
+
+// Whether this builds firmware, rather than the types and tests a host compiles.
+fn for_the_chip() -> bool {
+	std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "none")
 }
 
 // The `quickjs` feature compiles the QuickJS C engine, whose objects reference
@@ -219,8 +226,10 @@ fn linker_be_nice() {
 		std::process::exit(0);
 	}
 
-	println!(
-		"cargo:rustc-link-arg=-Wl,--error-handling-script={}",
-		std::env::current_exe().unwrap().display()
-	);
+	if for_the_chip() {
+		println!(
+			"cargo:rustc-link-arg=-Wl,--error-handling-script={}",
+			std::env::current_exe().unwrap().display()
+		);
+	}
 }

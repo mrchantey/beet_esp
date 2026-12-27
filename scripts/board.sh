@@ -206,7 +206,7 @@ features() {
 	proxy-box:) echo "--features proxy" ;;
 	beet_esp:alvik) echo "--features alvik,mdns,secure,sockets" ;;
 	# 8 MB of flash, so what a document on its display names and no more
-	beet_esp:m5-stick-s3) echo "--no-default-features --features m5_stick_s3,scene_server,quickjs" ;;
+	beet_esp:m5-stick-s3) echo "--no-default-features --features m5_stick_s3,scene_server,quickjs,flash_store" ;;
 	beet_esp:devkit) echo "" ;;
 	proxy-box:*) die "\`proxy-box\` is built for one board, name none" ;;
 	beet_esp:*) die "unknown board \`${2:-}\`: alvik, m5-stick-s3 or devkit" ;;

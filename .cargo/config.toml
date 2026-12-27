@@ -2,6 +2,19 @@
 # `probe-rs run` with the flash layout the firmware carries, which holds its
 # board's `secrets` partition beside the app.
 runner = "scripts/probe-run.sh"
+rustflags = [
+  "-C", "link-arg=-nostartfiles",
+  # The esp-hal memory layout maps IRAM as one writable + executable region by
+  # design, which binutils ld flags as an RWX LOAD segment on every link (and
+  # rustc surfaces as a `linker_messages` warning). Expected here, so opt out of
+  # that one check rather than allowing every linker message.
+  "-C", "link-arg=-Wl,--no-warn-rwx-segments",
+  # getrandom 0.3 has no built-in backend for bare no_std targets, so select its
+  # `custom` backend. Every `device` build's `src/utils/random.rs` provides the
+  # `__getrandom_v03_custom` entropy symbol (backed by the esp-hal hardware RNG)
+  # at link time. A host build takes getrandom's own backend.
+  "--cfg", "getrandom_backend=\"custom\"",
+]
 
 [env]
 # The espup rustc fork overflows its default thread stack compiling bevy/beet's
@@ -36,21 +49,6 @@ CFLAGS_xtensa_esp32s3_none_elf = "-mlongcalls -D__STDC_NO_ATOMICS__ -fno-stack-p
 # active GCC rather than a version pinned here.
 
 [build]
-rustflags = [
-  "-C", "link-arg=-nostartfiles",
-  # The esp-hal memory layout maps IRAM as one writable + executable region by
-  # design, which binutils ld flags as an RWX LOAD segment on every link (and
-  # rustc surfaces as a `linker_messages` warning). Expected here, so opt out of
-  # that one check rather than allowing every linker message.
-  "-C", "link-arg=-Wl,--no-warn-rwx-segments",
-  # getrandom 0.3 has no built-in backend for bare no_std targets, so select its
-  # `custom` backend. Every `device` build's `src/utils/random.rs` provides the
-  # `__getrandom_v03_custom` entropy symbol (backed by the esp-hal hardware RNG)
-  # at link time; a host build of the scene types links no getrandom, so the cfg
-  # is inert there.
-  "--cfg", "getrandom_backend=\"custom\"",
-]
-
 target = "xtensa-esp32s3-none-elf"
 
 [unstable]

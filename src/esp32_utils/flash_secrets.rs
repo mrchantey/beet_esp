@@ -113,31 +113,19 @@ impl FlashSecretStore {
 	///
 	/// Errors when the partition table has no `secrets` partition, or the
 	/// partition holds a header over a malformed body.
-	pub fn load(flash: esp_hal::peripherals::FLASH<'static>) -> Result<Self> {
-		let mut flash = FlashStorage::new(flash);
-		let mut table = [0u8; partitions::PARTITION_TABLE_MAX_LEN];
-		let table = partitions::read_partition_table(&mut flash, &mut table)
-			.map_err(|err| bevyhow!("reading the partition table: {err:?}"))?;
-		let partition = table
-			.iter()
-			.find(|entry| entry.label_as_str() == Self::PARTITION)
-			.ok_or_else(|| {
-				bevyhow!(
-					"no `{}` partition: flash a firmware built for this board",
-					Self::PARTITION
-				)
-			})?;
+	pub fn load(flash: &mut FlashStorage<'static>) -> Result<Self> {
+		let (offset, partition_len) = find_partition(flash, Self::PARTITION)?;
 		let mut header = [0u8; 12];
 		flash
-			.read(partition.offset(), &mut header)
+			.read(offset, &mut header)
 			.map_err(|err| bevyhow!("reading the secrets header: {err:?}"))?;
 		if header.iter().all(|byte| *byte == 0xFF) {
 			return Ok(Self::default());
 		}
-		let len = Self::body_len(&header, partition.len())?;
+		let len = Self::body_len(&header, partition_len)?;
 		let mut body = vec![0u8; len];
 		flash
-			.read(partition.offset() + header.len() as u32, &mut body)
+			.read(offset + header.len() as u32, &mut body)
 			.map_err(|err| bevyhow!("reading the secrets body: {err:?}"))?;
 		Self::parse_body(&body)
 	}
@@ -269,11 +257,34 @@ impl SecretStoreProvider for FlashSecretStore {
 	}
 }
 
+/// Where the partition named `label` starts in the board's flash, and its
+/// length.
+///
+/// ## Errors
+///
+/// Errors when the table cannot be read or names no such partition.
+pub(crate) fn find_partition(
+	flash: &mut FlashStorage<'static>,
+	label: &str,
+) -> Result<(u32, u32)> {
+	let mut table = [0u8; partitions::PARTITION_TABLE_MAX_LEN];
+	partitions::read_partition_table(flash, &mut table)
+		.map_err(|err| bevyhow!("reading the partition table: {err:?}"))?
+		.iter()
+		.find(|entry| entry.label_as_str() == label)
+		.map(|entry| (entry.offset(), entry.len()))
+		.ok_or_else(|| {
+			bevyhow!(
+				"no `{label}` partition: flash a firmware built for this board"
+			)
+		})
+}
+
 /// Read the board's secrets into [`BoardSecrets`], an unreadable partition
 /// an empty store and one error raised, so the board still boots.
 pub(crate) fn insert_board_secrets(
 	world: &mut World,
-	flash: esp_hal::peripherals::FLASH<'static>,
+	flash: &mut FlashStorage<'static>,
 ) {
 	let store = FlashSecretStore::load(flash).unwrap_or_else(|err| {
 		world.handle_command_error::<FlashSecretStore>(bevyhow!(

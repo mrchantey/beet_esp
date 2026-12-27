@@ -41,6 +41,10 @@ Every example is a scene in `examples/<group>/`, pushed to the running firmware 
 
 The pinned toolchain is recorded in `rust-toolchain.toml`.
 
+## Storage
+
+`<FlashStore/>` is a beet `BlobStore` on the board's own flash, 1 MiB of it on the DevKit and 192 KiB on the M5StickS3. A file is replaced whole or not at all whenever the power goes, and what is stored outlives a reset and a new firmware. A path takes up to 249 bytes, each byte outside ASCII counting three. See [`examples/app/flash-store.bsx`](examples/app/flash-store.bsx).
+
 ## Build, flash, test
 
 ```shell

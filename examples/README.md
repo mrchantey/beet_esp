@@ -22,7 +22,7 @@ Each scene opens with the `<RequireCfg/>` naming the firmware features it needs,
   - `dance-routine`, `square-patrol`, `arc-test`, `spin-test`, `roomba` and `line-follower` install a behavior route.
   - `script.bsx`, a controller scripted over the sensor snapshot, and `rc.bsx`, the `drive/<dir>` and `led/<side>/<state>` routes.
   - `perceive-act-body.bsx` and `-wss.bsx`, the robot as the perceive-act socket body over plain `ws` or pinned `wss`. The `alvik,sockets` firmware bakes the plain one in.
-- `app/` beet on the device: `behavior-tree`, `ecs-router` (scripted routes and a visit counter) and `kitchen-sink` (LED, routes and fetch together).
+- `app/` beet on the device: `behavior-tree`, `ecs-router` (scripted routes and a visit counter), `flash-store` (files on the board's own flash, and its boots counted) and `kitchen-sink` (LED, routes and fetch together).
 - `net/` the network: `http-client`, `http-server`, `mdns-browser`, `mdns-server` and `socket-client`. `bluetooth-client.rs` stays Rust, the BLE driver itself.
 - `scripting/` QuickJS: `scripting` and `scripting-watchdog`. `scripting_bench.rs` stays Rust, a measurement a scene would distort.
 
@@ -35,6 +35,7 @@ The firmware adds its own leaves and pieces, each reflectable:
 - `src/alvik/actions.rs`: `<SetLed>`, `<SetWheels>`, `<SetServo>`, `<Rotate>`, `<LineFollowStep>` and `<RoombaStep>`.
 - `src/alvik/routes.rs`: the `{DriveHandler}` and `{LedHandler}` route handlers.
 - `src/scene.rs` and `src/alvik/scenes.rs`: the `<RouteAction>` binder and the `<LedScript>` and `<AlvikScript>` JavaScript leaves.
-- `src/extra/`: one-off pieces, the `{CountVisit}` counter, the `{GreetEcho}` socket greeter and the perceive-act body.
+- `src/flash_store/`: `<FlashStore/>`, the blob store on the board's own flash.
+- `src/extra/`: one-off pieces, the `{CountVisit}` counter, the `{StoredFiles}` and `{CountBoot}` routes over a store, the `{GreetEcho}` socket greeter and the perceive-act body.
 
 The firmware dev loop is `../main.bsx`'s `build`, `flash` and `monitor` routes, each a `<Command>` over `../scripts/board.sh`, `--board` naming the board (`alvik` by default, `m5-stick-s3` or `devkit`).

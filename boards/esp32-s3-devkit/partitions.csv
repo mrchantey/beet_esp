@@ -5,8 +5,12 @@
 # sits alone in the last 64 KiB block of the 16 MB flash because probe-rs
 # erases in 64 KiB blocks: an app flash writing the bootloader and this table
 # clears everything below 0x10000, so a partition there would not survive it.
+# `store` is the board's blob store (`flash_store`), in blocks of its own for
+# the same reason. Its length is read from here as the firmware compiles, and a
+# board flashed with it moved or resized loses what it stored.
 # Name,   Type, SubType,   Offset,   Size
 nvs,      data, nvs,       0x9000,   0x4000,
 phy_init, data, phy,       0xf000,   0x1000,
-factory,  app,  factory,   0x10000,  0xfe0000,
+factory,  app,  factory,   0x10000,  0xee0000,
+store,    data, undefined, 0xef0000, 0x100000,
 secrets,  data, undefined, 0xff0000, 0x10000,
