@@ -216,13 +216,17 @@ features() {
 	esac
 }
 
-# the cargo config board $1 builds with: the stick's 8 MB flash holds its
+# the cargo config board $1 builds with. The stick's 8 MB flash holds its
 # firmware only when built for size, std's own code included, its frames slower
-# for it
+# for it. Its heap allocates in constant time, `TLSF`, where the default walks
+# every gap from the heap's start, each a read of PSRAM, which was most of a
+# frame. That takes 12.6 KB of internal SRAM from the main task's stack, so a
+# board has it once its deepest stack is known to fit (`stack: peak`, which
+# `HealthPlugin` logs).
 profile() {
 	case ${1:-} in
 	m5-stick-s3)
-		echo "--config profile.release.opt-level=\"z\" --config unstable.build-std-features=[\"optimize_for_size\"]"
+		echo "--config profile.release.opt-level=\"z\" --config unstable.build-std-features=[\"optimize_for_size\"] --config env.ESP_ALLOC_CONFIG_HEAP_ALGORITHM=\"TLSF\""
 		;;
 	esac
 }

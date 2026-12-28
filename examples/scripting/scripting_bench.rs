@@ -19,16 +19,19 @@ const ITERATIONS: u32 = 100;
 
 #[beet_esp::main]
 fn main() {
-	// Snapshot only at the boundaries: heap stats come from `esp_alloc`, which
-	// tracks the lifetime peak itself (`heap_max_used`), so there is no need to
-	// poll inside the hot loop (and `snapshot` walks the stack, which is not for
+	// Snapshot only at the boundaries: the heap counts its own peak as it
+	// allocates, so there is no need to poll inside the hot loop (and `snapshot` walks the stack, which is not for
 	// a tight loop).
 	let baseline = health::snapshot();
 	let (after_engine, after_run, elapsed_us, checksum) = run_benchmark();
 
-	let engine_resident =
-		after_engine.heap_used.saturating_sub(baseline.heap_used);
-	let peak = after_run.heap_max_used.saturating_sub(baseline.heap_used);
+	let engine_resident = after_engine
+		.heap_used()
+		.saturating_sub(baseline.heap_used());
+	let peak = after_run
+		.external
+		.peak
+		.saturating_sub(baseline.external.used);
 
 	info!("── scripting benchmark: quickjs ──");
 	info!("iterations:      {}", ITERATIONS);

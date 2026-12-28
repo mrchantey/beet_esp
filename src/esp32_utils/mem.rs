@@ -62,6 +62,7 @@ pub use esp_alloc::ExternalMemory as External;
 pub use esp_alloc::InternalMemory as Internal;
 pub use esp_alloc::MemoryCapability;
 
+use super::heap_usage::HeapUsage;
 use core::mem::MaybeUninit;
 use esp_alloc::HeapRegion;
 use esp_hal::peripherals::Peripherals;
@@ -156,6 +157,9 @@ unsafe fn init_mem(
 		size: psram_size,
 	};
 
+	for (start, size) in [(psram_start, psram_size), reserve, reclaimed] {
+		HeapUsage::add_region(start as usize, size);
+	}
 	unsafe {
 		// PSRAM FIRST → it becomes the home for every capability-agnostic
 		// allocation (the bulk: World, type registry, request buffers).

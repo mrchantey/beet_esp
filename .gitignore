@@ -24,7 +24,9 @@ rustc-ice-*
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 # a source directory's compiled form, every `beet` launch's packages and their
-# spaces, and what each file last synced at
+# spaces, which package each entry last compiled to, and what each file last
+# synced at
 .beet/pds
 .beet/pds.lock
+.beet/entries
 .beet/sync

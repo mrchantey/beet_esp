@@ -2,7 +2,7 @@
 //!
 //! These boards are tiny and we ask a lot of them (a Bevy `World`, serde, a
 //! Wi-Fi/BLE stack), so this module measures the two things that actually run
-//! out: the **heap** ([`esp_alloc`]) and the **main-task stack**.
+//! out: the **heap** ([`HeapUsage`]) and the **main-task stack**.
 //!
 //! Three snapshots tell the story:
 //! - **boot** — taken in [`on_boot`] (from [`mem::init_esp`](crate::esp32_utils::mem::init_esp), before
@@ -27,6 +27,7 @@
 //! spawned by `esp-radio` get their own heap-allocated stacks, so their cost
 //! shows up under the heap, not here.
 
+use crate::prelude::*;
 use beet::prelude::*;
 use embassy_time::Instant;
 
@@ -143,18 +144,10 @@ fn stack_usage() -> (usize, usize, usize) {
 /// static and in resources without ceremony.
 #[derive(Debug, Clone, Copy)]
 pub struct MemSnapshot {
-	/// Total heap size across all regions, bytes.
-	pub heap_size: usize,
-	/// Heap currently in use, bytes.
-	pub heap_used: usize,
-	/// Heap free, bytes.
-	pub heap_free: usize,
-	/// Largest the heap has ever been (peak `heap_used`), bytes.
-	pub heap_max_used: usize,
-	/// Lifetime bytes allocated (needs `internal-heap-stats`).
-	pub heap_total_alloc: u64,
-	/// Lifetime bytes freed (needs `internal-heap-stats`).
-	pub heap_total_freed: u64,
+	/// The chip's own SRAM.
+	pub internal: HeapUsage,
+	/// The PSRAM.
+	pub external: HeapUsage,
 	/// Total main-task stack region, bytes.
 	pub stack_total: usize,
 	/// All-time deepest stack usage, bytes.
@@ -163,17 +156,32 @@ pub struct MemSnapshot {
 	pub stack_headroom: usize,
 }
 
-/// Capture the current heap stats and stack high-water mark.
+impl MemSnapshot {
+	/// Bytes the heap holds, in either memory.
+	pub fn heap_used(&self) -> usize { self.internal.used + self.external.used }
+
+	/// Bytes the heap was given, in both memories.
+	pub fn heap_size(&self) -> usize { self.internal.size + self.external.size }
+
+	/// Logs what each memory holds, apart since the radio needs the internal.
+	fn log_heap(&self) {
+		for (name, heap) in
+			[("internal", self.internal), ("psram", self.external)]
+		{
+			info!(
+				"heap {}: {} / {} B used, peak {} B",
+				name, heap.used, heap.size, heap.peak
+			);
+		}
+	}
+}
+
+/// Capture the current heap usage and stack high-water mark.
 pub fn snapshot() -> MemSnapshot {
-	let s = esp_alloc::HEAP.stats();
 	let (stack_total, stack_peak_used, stack_headroom) = stack_usage();
 	MemSnapshot {
-		heap_size: s.size,
-		heap_used: s.current_usage,
-		heap_free: s.size.saturating_sub(s.current_usage),
-		heap_max_used: s.max_usage,
-		heap_total_alloc: s.total_allocated,
-		heap_total_freed: s.total_freed,
+		internal: HeapUsage::internal(),
+		external: HeapUsage::external(),
 		stack_total,
 		stack_peak_used,
 		stack_headroom,
@@ -261,15 +269,19 @@ fn capture_baseline(mut state: ResMut<HealthState>) {
 	if let Some(boot) = boot_snapshot() {
 		info!(
 			"boot:        heap {}/{} B used, stack region {} B",
-			boot.heap_used, boot.heap_size, boot.stack_total
+			boot.heap_used(),
+			boot.heap_size(),
+			boot.stack_total
 		);
 	}
 	info!(
 		"pre-startup: heap {}/{} B used ({} B free), stack peak {} B",
-		pre.heap_used, pre.heap_size, pre.heap_free, pre.stack_peak_used
+		pre.heap_used(),
+		pre.heap_size(),
+		pre.heap_size().saturating_sub(pre.heap_used()),
+		pre.stack_peak_used
 	);
-	// Per-region breakdown so internal vs PSRAM occupancy is visible at baseline.
-	info!("{}", esp_alloc::HEAP.stats());
+	pre.log_heap();
 	state.prestartup = Some(pre);
 	state.last = Some(pre);
 }
@@ -301,17 +313,17 @@ fn report(
 		now.as_secs(),
 		frame_ms
 	);
-	info!("{}", esp_alloc::HEAP.stats());
+	snap.log_heap();
 	info!(
 		"stack: peak {} / {} B used, min headroom {} B",
 		snap.stack_peak_used, snap.stack_total, snap.stack_headroom
 	);
 
 	if let Some(last) = state.last {
-		let d_last = snap.heap_used as i64 - last.heap_used as i64;
+		let d_last = snap.heap_used() as i64 - last.heap_used() as i64;
 		let d_pre = state
 			.prestartup
-			.map_or(0, |pre| snap.heap_used as i64 - pre.heap_used as i64);
+			.map_or(0, |pre| snap.heap_used() as i64 - pre.heap_used() as i64);
 		info!(
 			"Δ heap: {} B since last, {} B since pre-startup",
 			d_last, d_pre
@@ -327,7 +339,8 @@ fn report(
 		if state.growth_streak >= LEAK_STREAK {
 			warn!(
 				"heap climbing {} reports straight (now {} B used) — likely leak",
-				state.growth_streak, snap.heap_used
+				state.growth_streak,
+				snap.heap_used()
 			);
 		}
 	}
