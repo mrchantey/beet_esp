@@ -385,6 +385,7 @@ semihosting = { version = "0.1.25", features = ["openocd-semihosting"] }
 # beet's own `[patch.crates-io]` holds, which cargo reads of the crate it builds
 # and none other. `just check-patches` holds that each is used.
 [patch.crates-io]
+bevy_ecs = { path = "../beet_fork/bevy_ecs" }
 erased-serde = { path = "../beet_fork/erased-serde" }
 
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
