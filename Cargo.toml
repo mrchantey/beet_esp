@@ -381,6 +381,11 @@ beet = { path = "../beet", default-features = false, features = [
 linkme = { version = "0.3", default-features = false }
 semihosting = { version = "0.1.25", features = ["openocd-semihosting"] }
 
+# Crates changed in beet_fork under their own names, for speed or size alone, as
+# beet's own `[patch.crates-io]` holds, which cargo reads of the crate it builds
+# and none other. `just check-patches` holds that each is used.
+[patch.crates-io]
+erased-serde = { path = "../beet_fork/erased-serde" }
 
 # For fine tuning these settings, please refer to https://doc.rust-lang.org/cargo/reference/profiles.html
 [profile.dev]
