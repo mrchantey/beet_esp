@@ -4,12 +4,13 @@
 //! bare-metal app is driven by plain [`App::run`]. A board's pins and buses
 //! are claimed from [`Hardware`](crate::board::Hardware).
 
-use crate::esp32_utils::async_bridge::Queue;
 use crate::esp32_utils::async_bridge::spawn_driver;
 use alloc::sync::Arc;
 use beet::prelude::*;
+use core::cell::RefCell;
 use embassy_futures::select::Either;
 use embassy_futures::select::select;
+use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::Duration;
@@ -154,12 +155,20 @@ fn install_bevy_clock() {
 	unsafe { Instant::set_elapsed(elapsed) };
 }
 
-/// Pending cross-executor sleeps: duration in µs plus the completion signal the
-/// sleeper awaits. One driver drains it at once, so the depth only covers a
-/// burst arriving within one poll, ie a proxy box's accept loops each starting
-/// a head timeout; a full queue resolves immediately with a warn.
-static SLEEP_QUEUE: Queue<(u64, Arc<Signal<CriticalSectionRawMutex, ()>>), 32> =
-	Queue::new();
+/// The completion signal a sleeper awaits.
+type SleepSignal = Arc<Signal<CriticalSectionRawMutex, ()>>;
+
+/// Sleeps asked for since the [`sleep_driver`] last looked, each its duration
+/// in µs and its signal. Unbounded, as what sleeps is, ie a proxy box's accept
+/// loops each starting a head timeout: refusing one could only end it early,
+/// expiring a timeout as it starts.
+static NEW_SLEEPS: Mutex<
+	CriticalSectionRawMutex,
+	RefCell<Vec<(u64, SleepSignal)>>,
+> = Mutex::new(RefCell::new(Vec::new()));
+
+/// Wakes the [`sleep_driver`] to take the [`NEW_SLEEPS`].
+static SLEEP_ADDED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 /// Back beet's cross-platform [`time_ext::sleep`] with the embassy timer.
 ///
@@ -176,15 +185,13 @@ static SLEEP_QUEUE: Queue<(u64, Arc<Signal<CriticalSectionRawMutex, ()>>), 32> =
 fn install_beet_sleep() {
 	time_ext::set_sleep(|duration| {
 		let signal = Arc::new(Signal::new());
-		let queued = SLEEP_QUEUE
-			.send((duration.as_micros() as u64, signal.clone()))
-			.is_ok();
-		alloc::boxed::Box::pin(async move {
-			match queued {
-				true => signal.wait().await,
-				false => warn!("sleep queue full; resolving immediately"),
-			}
-		})
+		NEW_SLEEPS.lock(|sleeps| {
+			sleeps
+				.borrow_mut()
+				.push((duration.as_micros() as u64, signal.clone()))
+		});
+		SLEEP_ADDED.signal(());
+		alloc::boxed::Box::pin(async move { signal.wait().await })
 	})
 	.unwrap_or_else(|_| warn!("a sleep source was already installed"));
 }
@@ -194,10 +201,7 @@ fn install_beet_sleep() {
 /// serialize and never take a task slot each. A sleep whose sleeper has gone,
 /// ie a timeout whose future finished first, is forgotten.
 async fn sleep_driver() {
-	let mut pending: Vec<(
-		embassy_time::Instant,
-		Arc<Signal<CriticalSectionRawMutex, ()>>,
-	)> = Vec::new();
+	let mut pending: Vec<(embassy_time::Instant, SleepSignal)> = Vec::new();
 	loop {
 		pending.retain(|(_, signal)| Arc::strong_count(signal) > 1);
 		let next = pending.iter().map(|(deadline, _)| *deadline).min();
@@ -207,11 +211,14 @@ async fn sleep_driver() {
 				None => core::future::pending().await,
 			}
 		};
-		match select(SLEEP_QUEUE.recv(), earliest).await {
-			Either::First((micros, signal)) => pending.push((
-				embassy_time::Instant::now() + Duration::from_micros(micros),
-				signal,
-			)),
+		match select(SLEEP_ADDED.wait(), earliest).await {
+			Either::First(()) => {
+				let now = embassy_time::Instant::now();
+				let added = NEW_SLEEPS.lock(|sleeps| sleeps.take());
+				pending.extend(added.into_iter().map(|(micros, signal)| {
+					(now + Duration::from_micros(micros), signal)
+				}));
+			}
 			Either::Second(()) => {
 				let now = embassy_time::Instant::now();
 				pending.retain(|(deadline, signal)| match *deadline <= now {

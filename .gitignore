@@ -30,3 +30,9 @@ rustc-ice-*
 .beet/pds.lock
 .beet/entries
 .beet/sync
+
+# a source directory's compiled form, every launch's and `beet compile`'s
+**/.beet/pds
+**/.beet/pds.lock
+**/.beet/entries
+**/.beet/sync

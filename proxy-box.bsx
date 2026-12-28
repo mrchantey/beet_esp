@@ -2,7 +2,7 @@
 The proxy box's entry, baked into `src/bin/proxy-box.rs`: beet's authenticated
 forward proxy listening on the access point's address, its credential hash and
 the hosts it tunnels to both the board's settings, written into its flash by
-the host, so changing them is a write of the settings, not a rebuild. The
+a machine, so changing them is a write of the settings, not a rebuild. The
 hosts land as the proxy's `AllowedHosts`, which decides each tunnel, written
 from the operator's entry (`box.bsx`).
 

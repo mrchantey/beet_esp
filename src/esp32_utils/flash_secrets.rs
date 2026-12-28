@@ -1,7 +1,7 @@
 //! The board's own secrets, read from its `secrets` flash partition.
 //!
 //! A firmware build carries no credential: every board's Wi-Fi passphrases and
-//! proxy credential live in a partition of its own flash, written by the host
+//! proxy credential live in a partition of its own flash, written by the machine
 //! from its sealed secrets document (`beet board/secrets/<role>`, see `main.bsx`), so
 //! one image serves every board and no value reaches a build cache.
 //! [`Esp32Plugin`](crate::esp32_plugin::Esp32Plugin) reads the partition once
@@ -179,7 +179,7 @@ impl FlashSecretStore {
 
 	fn read_only(&self, secret: &SecretRef) -> BevyError {
 		bevyhow!(
-			"{} is read-only on the board: write it from the host with `beet board/secrets/<role>/execute`",
+			"{} is read-only on the board: write it from a machine with `beet board/secrets/<role>/execute`",
 			self.address(secret)
 		)
 	}

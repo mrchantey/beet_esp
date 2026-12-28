@@ -11,7 +11,7 @@
 //! the audit of what the client fetched and what was kept out.
 //!
 //! Every value above is one of the board's settings, written into its flash
-//! by the host, never compiled in, so changing the hosts is a write of the
+//! by a machine, never compiled in, so changing the hosts is a write of the
 //! settings, not a rebuild. The box stores only the proxy credential's hash,
 //! `PROXY_CREDENTIAL`, the hex of `H(username:realm:password)`. The proxy
 //! itself is the baked entry, `proxy-box.bsx`.

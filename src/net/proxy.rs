@@ -88,20 +88,19 @@ impl BoardSecret {
 
 /// Declares the board's [`ALLOWED_HOSTS`](Self::SETTING) as the
 /// [`AllowedHosts`] of the [`ProxyServer`] beside it, in whichever order the
-/// two land, which decides each tunnel, on port `443` alone, logging the hosts
+/// two land, which decides each tunnel, logging the hosts
 /// it allows. An absent or malformed setting is an error, which halts a
 /// firmware on bevy's default handler, ie the proxy box. One whose handler
-/// logs instead is left with an empty [`AllowedHosts`], refusing every host,
-/// where a proxy declaring none would admit any.
+/// logs instead is left declaring no host, and a proxy without one never
+/// starts.
 #[derive(Debug, Default, Clone, Component, Reflect)]
 #[reflect(Component, Default)]
-#[require(AllowedHosts)]
 #[component(on_add = hook_ext::entity_hook(BoardAllowedHosts::insert_hosts))]
 pub struct BoardAllowedHosts;
 
 impl BoardAllowedHosts {
 	/// The board setting naming the hosts, a comma separated list of
-	/// [`HostPattern`] ([`AllowedHosts::parse_list`]), ie
+	/// [`AllowedHost`] ([`AllowedHosts::parse_list`]), ie
 	/// `example.org,*.example.com`, written by the operator's entry from
 	/// what the box encloses.
 	pub const SETTING: &'static str = "ALLOWED_HOSTS";

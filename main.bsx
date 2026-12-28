@@ -60,10 +60,12 @@ Two kinds of verb:
 
   - secrets (secrets/*): beet's secrets verbs over `secrets.toml`, each record
     an `env_var` so the launch loads it for the board verbs. The home network's
-    `WIFI_SSID` and `WIFI_PASSWORD` are typed in, the box's are minted:
+    `WIFI_SSID` and `WIFI_PASSWORD` are typed in. The box's are the test
+    rig's own, minted here and never those of a box in use, which its
+    operator's entry seals:
 
         beet secrets/set WIFI_SSID --role=env_var
-        beet secrets/set BOX_AP_SSID --role=env_var --value=beet-box
+        beet secrets/set BOX_AP_SSID --role=env_var --value=beet-box-test
         beet secrets/set BOX_AP_PASSWORD --role=env_var --generate
         beet secrets/set BOX_PROXY_PASSWORD --role=env_var --generate
 
