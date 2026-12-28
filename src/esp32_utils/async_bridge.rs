@@ -27,9 +27,12 @@
 //! The LED is the counter-example: it awaits [`Latest`] and writes RMT, never
 //! touching `&mut World`, so it needs no ECS-side helper at all.
 
+#[cfg(feature = "device")]
 use alloc::boxed::Box;
 use core::future::Future;
+#[cfg(feature = "device")]
 use core::pin::Pin;
+#[cfg(feature = "device")]
 use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
@@ -84,6 +87,9 @@ impl<T, const N: usize> Queue<T, N> {
 			embassy_sync::channel::TrySendError::Full(v) => v,
 		})
 	}
+
+	/// Enqueue, waiting for room on a full queue.
+	pub async fn send_queued(&self, value: T) { self.inner.send(value).await; }
 
 	/// Await the next queued item.
 	pub async fn recv(&self) -> T { self.inner.receive().await }
@@ -147,6 +153,17 @@ impl<In, Out: Send, const N: usize> AsyncBridge<In, Out, N> {
 		Ok(signal.wait().await)
 	}
 
+	/// [`call`](Self::call) that waits for room on a full queue, for work that
+	/// must not be dropped.
+	pub async fn call_queued(&self, input: In) -> Out {
+		let signal = alloc::sync::Arc::new(Signal::new());
+		let reply = Reply {
+			signal: signal.clone(),
+		};
+		self.queue.send_queued(Exchange { input, reply }).await;
+		signal.wait().await
+	}
+
 	/// Responder side: await the next call (for an embassy driver loop).
 	pub async fn recv(&self) -> Exchange<In, Out> { self.queue.recv().await }
 
@@ -190,6 +207,7 @@ impl<Out> Reply<Out> {
 /// drivers the pool also carries short-lived tasks, one per live socket
 /// connection and one per closing tcp stream's linger, so 32 leaves headroom
 /// for a proxy box's dozen drivers beside its tunnels.
+#[cfg(feature = "device")]
 #[embassy_executor::task(pool_size = 32)]
 async fn run_boxed(fut: Pin<Box<dyn Future<Output = ()> + 'static>>) {
 	fut.await;
@@ -200,6 +218,7 @@ async fn run_boxed(fut: Pin<Box<dyn Future<Output = ()> + 'static>>) {
 /// The future may be `!Send` (the thread-mode [`Spawner`] runs it on the
 /// executor's own thread) and lives on the heap, costing one allocation at
 /// startup, long-lived, so no fragmentation.
+#[cfg(feature = "device")]
 pub fn spawn_driver(spawner: Spawner, fut: impl Future<Output = ()> + 'static) {
 	let token = run_boxed(Box::pin(fut)).expect("driver task pool exhausted");
 	spawner.spawn(token);
@@ -208,6 +227,7 @@ pub fn spawn_driver(spawner: Spawner, fut: impl Future<Output = ()> + 'static) {
 /// Spawn `fut` as a short-lived task if the pool has room, answering whether
 /// it did: for best-effort work a caller can drop, ie a closing socket's
 /// linger.
+#[cfg(feature = "device")]
 pub fn try_spawn_driver(
 	spawner: Spawner,
 	fut: impl Future<Output = ()> + 'static,
@@ -271,6 +291,7 @@ pub async fn run_worker<In, Out, const N: usize, Fut>(
 /// Convenience over `spawn_driver(spawner, run_worker(bridge, worker))` so a
 /// request/reply capability's embassy side is one line: hand it the `static`
 /// bridge and an `async fn(In) -> Out`.
+#[cfg(feature = "device")]
 pub fn spawn_worker<In, Out, const N: usize, Fut>(
 	spawner: Spawner,
 	bridge: &'static AsyncBridge<In, Out, N>,

@@ -118,6 +118,8 @@ Format with `just fmt` (`just fmt --check` to verify), never bare `cargo fmt`. U
 
 A board is declared in `src/board/`: its parts as entities naming their pins, which each driver claims from `Hardware`, and its flash layout as `boards/<board>/partitions.csv`. A firmware is built for one board, its feature naming it (`board::TargetBoard`, the DevKit unless ie `m5_stick_s3`, `beet build --board=m5-stick-s3`), and carries that board's layout, which `cargo run`, `cargo test` (`scripts/probe-run.sh`, the cargo runner) and `scripts/board.sh` flash it with (`scripts/partition-table.sh`), so no flash names a board. A role's secrets are written where the table the board was flashed with puts them.
 
+The `store` partition holds `FlashStore` (`src/flash_store/`), a beet `BlobStore` over littlefs. It sits in 64 KiB blocks of its own, so an app flash leaves it alone, and a layout that moves or resizes it loses what it holds. One worker owns the flash: anything else that writes to it goes through that worker, and the secrets are read before it starts. `just test-host` runs its suite over a simulated flash, the power cut at every write and erase. `just test` runs beet's `store_test` over the board's own partition, emptying it.
+
 **`cargo run` does not exit.** The probe-rs runner flashes and then attaches an
 RTT/`defmt` monitor that streams output indefinitely, it never returns on its
 own. When running non-interactively (e.g. from an agent), always wrap it in a

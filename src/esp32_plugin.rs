@@ -90,6 +90,8 @@ impl Plugin for Esp32Plugin {
 			// verifies against this build and fails loudly with the missing list.
 			.add_plugins(CrateCheckPlugin)
 			.set_runner(esp_runner);
+		#[cfg(feature = "flash_store")]
+		app.register_type::<crate::flash_store::FlashStore>();
 		app.world_mut().spawn(crate_registration!());
 		// beet's async bridge (the `action` feature) needs a task spawner; on
 		// no_std there's no default. Install the bevy-task-pool-backed one —
@@ -119,7 +121,13 @@ fn bring_up(world: &mut World) {
 	let spawner = *world.non_send::<embassy_executor::Spawner>();
 	spawn_driver(spawner, sleep_driver());
 	// the board's own secrets, read before any plugin's `Startup` needs one
-	crate::esp32_utils::flash_secrets::insert_board_secrets(world, p.FLASH);
+	// a debug probe's reset leaves the second core running, and a flash write is
+	// refused beside it unless it is parked for as long
+	let mut flash =
+		esp_storage::FlashStorage::new(p.FLASH).multicore_auto_park();
+	crate::esp32_utils::flash_secrets::insert_board_secrets(world, &mut flash);
+	#[cfg(feature = "flash_store")]
+	crate::flash_store::spawn_flash_store(spawner, flash);
 	// the radio, removed by `WifiPlugin`
 	#[cfg(feature = "wifi")]
 	world.insert_non_send(p.WIFI);

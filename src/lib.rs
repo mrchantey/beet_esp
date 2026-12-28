@@ -5,6 +5,8 @@
 #![cfg_attr(all(test, feature = "device"), no_main)]
 
 extern crate alloc;
+#[cfg(all(test, not(feature = "device")))]
+extern crate std;
 
 // Re-exported so the macros below (and `#[beet_esp::main]`) can reach these
 // crates hermetically via absolute paths, without the calling example having to
@@ -45,6 +47,10 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
 	})
 }
 
+// a host's tests run through beet's own harness, a board's through `device_test`
+#[cfg(all(test, not(feature = "device")))]
+beet::test_main!();
+
 /// `#[beet_esp::main]` — wraps `fn main` with the ESP32 entry boilerplate.
 #[cfg(feature = "device")]
 pub use beet_esp_macros::main;
@@ -59,10 +65,14 @@ pub mod board;
 // its `#[panic_handler]` (which would collide with the firmware's).
 #[cfg(all(test, feature = "device"))]
 mod device_test;
+// Blobs on the board's own flash, the engine compiled for a host's tests too.
 #[cfg(feature = "device")]
 pub mod esp32_plugin;
+#[cfg(feature = "flash_store")]
+pub mod flash_store;
 // ESP32 runtime plumbing: heap/PSRAM, health, the async bridge, the SNTP clock.
-#[cfg(feature = "device")]
+// The bridge's pipes alone compile for the host, for the flash store's tests.
+#[cfg(any(feature = "device", feature = "flash_store"))]
 pub mod esp32_utils;
 // Scene-carried control scripting (the QuickJS backend).
 pub mod scripting;
@@ -94,10 +104,12 @@ pub mod prelude {
 	pub use crate::esp_app_desc;
 	#[cfg(feature = "device")]
 	pub use crate::esp32_plugin::*;
-	#[cfg(feature = "device")]
+	#[cfg(any(feature = "device", feature = "flash_store"))]
 	pub use crate::esp32_utils::prelude::*;
 	#[cfg(feature = "action")]
 	pub use crate::extra::prelude::*;
+	#[cfg(feature = "flash_store")]
+	pub use crate::flash_store::prelude::*;
 	#[cfg(feature = "device")]
 	pub use crate::main;
 	#[cfg(feature = "device")]

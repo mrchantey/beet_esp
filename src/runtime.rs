@@ -92,6 +92,8 @@ mod test {
 		check_examples!("net/http-client.bsx", "net/http-server.bsx");
 		#[cfg(all(feature = "led", feature = "router"))]
 		check_examples!("app/kitchen-sink.bsx");
+		#[cfg(all(feature = "flash_store", feature = "router"))]
+		check_examples!("app/flash-store.bsx");
 		#[cfg(all(feature = "quickjs", feature = "router"))]
 		check_examples!(
 			"app/ecs-router.bsx",

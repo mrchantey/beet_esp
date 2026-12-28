@@ -1,0 +1,17 @@
+<!-- A blob store on the board's own flash: what is written outlives a reset, a
+     new firmware and a power cut. Push with
+     `beet load examples/app/flash-store.bsx`, then from the same LAN:
+
+         curl -T notes.txt http://<device>:8337/files/docs/notes.txt   # write
+         curl http://<device>:8337/files/docs/notes.txt                # read
+         curl http://<device>:8337/files                               # list
+         curl -X DELETE http://<device>:8337/files/docs/notes.txt      # remove
+         curl http://<device>:8337/boots                               # counts this boot
+
+     Pull the cable, during a write if you like, plug it back in, push the scene
+     again and ask once more: each file is whole, and the count is one higher. -->
+<RequireCfg cfg="feature:beet_esp/flash_store && feature:beet_esp/router"/>
+<div {FlashStore}>
+	<Route path="files" {StoredFiles}/>
+	<Route path="boots" {CountBoot}/>
+</div>

@@ -54,7 +54,7 @@ test              = false
 # The default `cargo run` target: the scene-server firmware on a bare ESP32
 # breakout (on-board WS2812 driven by a JavaScript `Script`). `router` pulls in `wifi`;
 # `device` pulls in the esp-hal hardware stack so the firmware actually flashes.
-default = ["device", "led", "router", "wifi", "quickjs"]
+default = ["device", "led", "router", "wifi", "quickjs", "flash_store"]
 # The ESP32 hardware stack: esp-hal + esp-rtos + the embassy runtime, plus the
 # bootloader/panic/RTT plumbing the `#[beet_esp::main]` entry needs. Without it
 # the crate compiles for the host, the scene-definition types only. Check that
@@ -85,6 +85,16 @@ device = [
   # pulls the radio stack in. The `wifi` feature itself stays separate so the
   # `net` module gates on it, but any `device` build implies it.
   "wifi",
+]
+# Blobs on the board's own flash (the `flash_store` module): littlefs in the
+# `store` partition. The engine takes any NOR flash and compiles for the host,
+# where its suite runs over a simulated one (`just test-host`).
+flash_store = [
+  "dep:littlefs2",
+  "dep:embedded-storage",
+  "dep:embassy-sync",
+  "dep:embassy-futures",
+  "dep:md-5",
 ]
 # On-board WS2812 LED over RMT (the `led` module). The pure `LedColor`/`HueFade`
 # components compile on the host; the RMT driver compiles only under `device`.
@@ -334,6 +344,10 @@ getrandom = { version = "0.3", optional = true }
 # found through esp-bootloader-esp-idf's partition table API.
 esp-storage = { version = "0.9.0", optional = true, features = ["esp32s3"] }
 embedded-storage = { version = "0.3", optional = true }
+# A stored blob's version, digested as it is read.
+md-5 = { version = "0.11", default-features = false, optional = true }
+# The C littlefs, the file system of the `flash_store` feature.
+littlefs2 = { version = "0.8.1", optional = true, default-features = false, features = ["c-stubs"] }
 
 # The DHCP server the `proxy` box runs on its access point (`net::access_point`),
 # over this crate's own edge-nal adapter rather than edge-nal-embassy, whose
@@ -374,12 +388,18 @@ base64 = "0.22"
 # The test target supplies its own `#[panic_handler]` (see `src/device_test.rs`),
 # so it must NOT pull the firmware's `panic-rtt-target` (which loops instead of
 # exiting); that handler is only force-linked by `#[beet_esp::main]` in the bin.
-[dev-dependencies]
+[target.'cfg(target_os = "none")'.dev-dependencies]
 beet = { path = "../beet", default-features = false, features = [
   "testing_embedded",
 ] }
 linkme = { version = "0.3", default-features = false }
 semihosting = { version = "0.1.25", features = ["openocd-semihosting"] }
+
+# A host's tests (`just test-host`) run through beet's std harness, the
+# bridge's critical sections the standard library's.
+[target.'cfg(not(target_os = "none"))'.dev-dependencies]
+beet = { path = "../beet", default-features = false, features = ["testing"] }
+critical-section = { version = "1.2.0", features = ["std"] }
 
 # Crates changed in beet_fork under their own names, for speed or size alone, as
 # beet's own `[patch.crates-io]` holds, which cargo reads of the crate it builds
@@ -430,3 +450,13 @@ codegen-units = 1     # LLVM can perform better optimizations using a single thr
 debug         = 2     # prefer slower builds but better debugging experience
 lto           = 'fat'
 opt-level     = 's'
+
+# A host's tests (`just test-host`): none of `dev`'s tuning for the chip, whose
+# single optimised unit per crate costs gigabytes of memory for beet's.
+[profile.host]
+inherits      = "dev"
+opt-level     = 0
+lto           = "off"
+codegen-units = 256
+incremental   = false
+debug         = "line-tables-only"

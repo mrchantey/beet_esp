@@ -65,6 +65,10 @@ fmt *args:
 firmware features="":
 	. ./esp-env.sh && cargo build --release --features "{{ features }}"
 
+# The tests that need no chip, the flash store's over a simulated flash among them.
+test-host:
+	. ./esp-env.sh && cargo test -p beet_esp --lib --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features --features flash_store --profile host
+
 # On-device unit tests (beet's own harness over semihosting).
 test:
 	. ./esp-env.sh && cargo test -p beet_esp --lib
@@ -100,8 +104,9 @@ check-all:
 	gate build --no-default-features --features device,led --example led_scan
 	gate build --no-default-features --features ble --example bluetooth-client
 	gate build --no-default-features --features device,quickjs --example scripting_bench
-	gate test -p beet_esp --lib --no-run --no-default-features --features m5_stick_s3,scene_server,quickjs
+	gate test -p beet_esp --lib --no-run --no-default-features --features m5_stick_s3,scene_server,quickjs,flash_store
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features --features led,alvik,router
+	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features --features flash_store
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features
 	echo "PASS check-all"
 
@@ -136,4 +141,4 @@ check-firmware:
 
 # The full suite without a board, as beet's `test-all` is its own, run each
 # night on main. The on-device `test` needs an ESP32-S3 attached.
-test-all: check-patches check-documents check-all check-firmware
+test-all: check-patches check-documents test-host check-all check-firmware

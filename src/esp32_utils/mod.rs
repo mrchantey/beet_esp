@@ -6,12 +6,16 @@
 //! these together.
 
 pub mod async_bridge;
+#[cfg(feature = "device")]
 pub mod flash_secrets;
+#[cfg(feature = "device")]
 pub mod health;
+#[cfg(feature = "device")]
 pub mod heap_usage;
+#[cfg(feature = "device")]
 pub mod mem;
 
-#[cfg(feature = "action")]
+#[cfg(all(feature = "device", feature = "action"))]
 pub mod async_utils;
 #[cfg(feature = "clock")]
 pub mod clock;
@@ -20,15 +24,22 @@ pub mod prelude {
 	// Re-export the module, not its contents, so callers reach the primitives via
 	// the `async_bridge::` prefix (e.g. `async_bridge::spawn_worker`).
 	pub use super::async_bridge;
+	#[cfg(feature = "device")]
 	pub use super::flash_secrets::*;
+	#[cfg(feature = "device")]
 	pub use super::health::*;
+	#[cfg(feature = "device")]
 	pub use super::heap_usage::*;
+	#[cfg(feature = "device")]
 	pub use super::mem::External;
+	#[cfg(feature = "device")]
 	pub use super::mem::Internal;
+	#[cfg(feature = "device")]
 	pub use super::mem::PsramInfo;
+	#[cfg(feature = "device")]
 	pub use super::mem::init_rtt_log;
 
-	#[cfg(feature = "action")]
+	#[cfg(all(feature = "device", feature = "action"))]
 	pub use super::async_utils::*;
 	#[cfg(feature = "clock")]
 	pub use super::clock::*;

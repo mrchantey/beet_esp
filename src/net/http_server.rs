@@ -180,29 +180,30 @@ async fn server_loop(stack: Stack<'static>, port: u16, entity: Entity) {
 			continue;
 		}
 
-		let raw = read_http(&mut socket).await;
+		let raw = match read_http(&mut socket).await {
+			Ok(raw) => raw,
+			Err(refusal) => {
+				warn!("refused a request: {:?}", refusal);
+				refuse(&mut socket, refusal.status()).await;
+				continue;
+			}
+		};
 		let request = match http_ext::parse_http_request(&raw) {
 			Ok(request) => request,
 			Err(e) => {
 				warn!("malformed request: {:?}", e);
-				let _ = socket
-                    .write_all(b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
-                    .await;
-				let _ = socket.flush().await;
-				socket.close();
+				refuse(&mut socket, "400 Bad Request").await;
 				continue;
 			}
 		};
+		// the request holds the body now
+		drop(raw);
 
 		let response = match SERVER_BRIDGE.call((entity, request)).await {
 			Ok(response) => response,
 			Err(_) => {
 				warn!("server queue full; dropping request on :{}", port);
-				let _ = socket
-                    .write_all(b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
-                    .await;
-				let _ = socket.flush().await;
-				socket.close();
+				refuse(&mut socket, "503 Service Unavailable").await;
 				continue;
 			}
 		};
@@ -247,33 +248,114 @@ fn drain_server_requests(commands: AsyncCommands) {
 	);
 }
 
-/// Read a full HTTP message off the socket: headers, plus the body if a
-/// `Content-Length` says there is one. Stops at EOF or once the body is in.
-async fn read_http(socket: &mut TcpSocket<'_>) -> Vec<u8> {
-	const CAP: usize = 8192;
+/// The most a request's line and headers may take, in bytes.
+const MAX_HEAD: usize = 8 * 1024;
+/// The most a request's body may take, in bytes: it is held whole while it is
+/// answered, in the PSRAM every other allocation shares, where the default of
+/// [`ServerLimits`] is all of it.
+const MAX_BODY: usize = 256 * 1024;
+
+/// Why a request was not read whole, so is answered here and never dispatched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadRefusal {
+	/// The line and headers pass [`MAX_HEAD`].
+	LongHead,
+	/// The body passes [`MAX_BODY`], as its `Content-Length` says.
+	LongBody,
+	/// The client stopped sending before the end its headers name.
+	CutShort,
+}
+
+impl ReadRefusal {
+	fn status(self) -> &'static str {
+		match self {
+			Self::LongHead => "431 Request Header Fields Too Large",
+			Self::LongBody => "413 Content Too Large",
+			Self::CutShort => "400 Bad Request",
+		}
+	}
+}
+
+/// Answer `status` with no body.
+async fn refuse(socket: &mut TcpSocket<'_>, status: &str) {
+	let response = format!(
+		"HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+	);
+	let _ = socket.write_all(response.as_bytes()).await;
+	let _ = socket.flush().await;
+	socket.close();
+}
+
+/// Read one HTTP message whole: its headers, then the body their
+/// `Content-Length` names. A part of one is never returned, as a route would
+/// take it for the whole.
+async fn read_http(
+	socket: &mut impl embedded_io_async::Read,
+) -> Result<Vec<u8>, ReadRefusal> {
 	let mut buf = Vec::new();
 	let mut chunk = [0u8; 512];
-	loop {
+	let mut end = None;
+	while end.is_none_or(|end| buf.len() < end) {
 		match socket.read(&mut chunk).await {
-			Ok(0) => break,
-			Ok(n) => {
-				buf.extend_from_slice(&chunk[..n]);
-				if let Some(header_end) = http_ext::find_header_end(&buf) {
-					let content_length =
-						http_ext::parse_content_length(&buf[..header_end]);
-					if buf.len() >= header_end + content_length {
-						break;
-					}
-				}
-				if buf.len() >= CAP {
-					break;
-				}
+			Ok(0) => return Err(ReadRefusal::CutShort),
+			Ok(len) => buf.extend_from_slice(&chunk[..len]),
+			Err(err) => {
+				warn!("read failed: {:?}", err);
+				return Err(ReadRefusal::CutShort);
 			}
-			Err(e) => {
-				warn!("read failed: {:?}", e);
-				break;
+		}
+		if end.is_none() {
+			if let Some(head) = http_ext::find_header_end(&buf) {
+				let body = http_ext::parse_content_length(&buf[..head]);
+				if body > MAX_BODY {
+					return Err(ReadRefusal::LongBody);
+				}
+				end = Some(head + body);
+				buf.reserve((head + body).saturating_sub(buf.len()));
+			} else if buf.len() > MAX_HEAD {
+				return Err(ReadRefusal::LongHead);
 			}
 		}
 	}
-	buf
+	Ok(buf)
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// A request whose headers name `named` bytes of body, holding `sent`.
+	fn request(named: usize, sent: usize) -> Vec<u8> {
+		let mut raw =
+			format!("PUT /blob HTTP/1.1\r\ncontent-length: {named}\r\n\r\n")
+				.into_bytes();
+		raw.resize(raw.len() + sent, 7);
+		raw
+	}
+
+	async fn read(raw: &[u8]) -> Result<Vec<u8>, ReadRefusal> {
+		let mut socket = raw;
+		read_http(&mut socket).await
+	}
+
+	#[beet::test]
+	async fn reads_a_body_whole() {
+		for len in [0, 9, 64 * 1024, MAX_BODY] {
+			let raw = request(len, len);
+			(read(&raw).await == Ok(raw)).xpect_true();
+		}
+	}
+
+	#[beet::test]
+	async fn refuses_what_it_cannot_read_whole() {
+		read(&request(9, 8))
+			.await
+			.xpect_eq(Err(ReadRefusal::CutShort));
+		read(&request(MAX_BODY + 1, 0))
+			.await
+			.xpect_eq(Err(ReadRefusal::LongBody));
+		read(&[b'a'; MAX_HEAD + 512])
+			.await
+			.xpect_eq(Err(ReadRefusal::LongHead));
+	}
 }
