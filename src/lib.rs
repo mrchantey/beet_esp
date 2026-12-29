@@ -95,7 +95,12 @@ pub mod extra;
 #[cfg(feature = "device")]
 pub mod runtime;
 
+#[cfg(feature = "cost_harness")]
+pub mod cost;
+
 pub mod prelude {
+	#[cfg(feature = "cost_harness")]
+	pub use crate::cost::*;
 	#[cfg(feature = "alvik")]
 	pub use crate::alvik::prelude::*;
 	#[cfg(feature = "device")]

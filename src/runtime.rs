@@ -17,6 +17,8 @@ pub struct EspRuntimePlugin;
 impl Plugin for EspRuntimePlugin {
 	fn build(&self, app: &mut App) {
 		app.add_plugins((Esp32Plugin, HealthPlugin));
+		#[cfg(feature = "cost_harness")]
+		app.add_plugins(CostPlugin);
 		// a static IPv4 from `WIFI_STATIC_IP`, so a controller reaches the
 		// device at a fixed address with no lookup
 		#[cfg(feature = "wifi")]

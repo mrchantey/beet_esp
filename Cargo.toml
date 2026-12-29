@@ -115,6 +115,14 @@ pixel = [
 # The M5StickS3 by M5Stack (`board::M5StickS3`): its power chip, display and buttons,
 # and its flash layout as the firmware's `board::TargetBoard`.
 m5_stick_s3 = ["pixel"]
+# Measurement only (`src/cost.rs`): names a runtime is given to find what one costs.
+cost_harness = []
+cost_names = ["cost_harness"]
+cost_reflect = ["cost_harness"]
+cost_component = ["cost_harness"]
+cost_dynamic = ["cost_harness"]
+cost_200 = ["cost_harness"]
+cost_bench = ["cost_harness"]
 # Arduino Alvik robot driven over UART1 (the `alvik` module). The scene-carried
 # markers/components/actions compile on the host; the UART driver + transport
 # systems compile only under `device`. Turns on `led` for the universal
