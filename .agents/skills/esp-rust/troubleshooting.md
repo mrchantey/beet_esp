@@ -71,6 +71,10 @@ USB-Serial-JTAG CDC is readable via the probe-rs udev ACL):
 **without** resetting it — useful to read a live board and to sidestep the
 reset-into-download trap.
 
+### A flash that lands in the ROM one time and boots the next
+
+Seen on the M5StickS3 and M5CoreS3: probe-rs reports the flash finished and then nothing, each core stopped at a ROM address (`0x4000xxxx` to `0x4004xxxx`). The chip decides where it boots by the pins it read at its last full reset, and probe-rs's reset keeps that reading. `espflash`'s `--after watchdog-reset` reads them again, and sometimes reads download mode. Bit 3 of `probe-rs read --chip esp32s3 b32 0x60004038 1` says which: set boots the flash, clear the ROM. Where it is clear, reset by the watchdog again until it is set, and never run `espflash` before a flash that does not need it.
+
 ### M5StickS3: download mode held by its power chip
 
 On the M5StickS3 the M5PM1 power chip holds `GPIO0` itself: a long press of the power button leaves the ESP32 booting `boot:0x0 DOWNLOAD(USB/UART0)` through every reset an agent can send, the USB-Serial-JTAG's and probe-rs's alike, and an unplug does not clear it, since the stick runs on from its battery. One click of the power button (the operator's) boots it from flash again.

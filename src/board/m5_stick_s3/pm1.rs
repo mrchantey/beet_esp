@@ -4,7 +4,9 @@
 //! Registers are from M5Stack's own driver header,
 //! <https://github.com/m5stack/M5PM1/blob/HEAD/src/M5PM1.h>.
 use crate::board::Hardware;
-use crate::surface::ButtonReading;
+use crate::surface::ButtonEdges;
+use alloc::vec;
+use alloc::vec::Vec;
 use beet::prelude::*;
 use core::time::Duration;
 use esp_hal::Blocking;
@@ -29,7 +31,8 @@ pub struct M5Pm1 {
 }
 
 /// The power button of the board's [`M5Pm1`], its state read from the
-/// chip's `BTN_STATUS`, a [`SurfaceButton`](crate::surface::SurfaceButton)'s driver. Its
+/// chip's `BTN_STATUS`, which remembers one press until it is read, so a click
+/// inside a long frame is still a click, two of them one. It is a [`SurfaceButton`](crate::surface::SurfaceButton)'s driver. Its
 /// clicks are patterns of those edges: the chip's own click events never
 /// arrive without an IRQ pin, which the M5StickS3 wires none of.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
@@ -62,6 +65,8 @@ pub struct Pm1 {
 	i2c: I2c<'static, Blocking>,
 	/// The chip's entity.
 	chip: Entity,
+	/// Whether the power button was down when last read.
+	button_down: bool,
 	/// When the slow readings were last taken.
 	last_status: Option<Duration>,
 }
@@ -146,9 +151,25 @@ impl Pm1 {
 		self.update8(Self::BTN_CFG_2, |value| value | 1)
 	}
 
-	/// Whether the power button is down.
-	pub fn power_button(&mut self) -> Result<bool> {
-		Ok(self.read8(Self::BTN_STATUS)? & 1 == 1)
+	/// The power button's presses and releases since the last read.
+	pub fn power_button(&mut self) -> Result<Vec<bool>> {
+		let status = self.read8(Self::BTN_STATUS)?;
+		let was_down =
+			core::mem::replace(&mut self.button_down, status & 1 == 1);
+		Self::button_edges(was_down, status).xok()
+	}
+
+	/// What the button did to go from `was_down` to `status`, whose bit 7 says
+	/// a press began since the last read.
+	fn button_edges(was_down: bool, status: u8) -> Vec<bool> {
+		match (was_down, status & 0x80 != 0, status & 1 == 1) {
+			(false, _, true) => vec![true],
+			(false, true, false) => vec![true, false],
+			(false, false, false) | (true, false, true) => vec![],
+			(true, false, false) => vec![false],
+			(true, true, true) => vec![false, true],
+			(true, true, false) => vec![false, true, false],
+		}
 	}
 
 	/// The powered rails.
@@ -173,9 +194,11 @@ impl Pm1 {
 	/// Reboots the stick, as a click of its power button does by default.
 	pub fn reboot(&mut self) -> Result { self.write8(Self::SYS_CMD, 0xA2) }
 
-	/// Reboots the ESP32 into its ROM download mode, which then survives
-	/// every reset a probe sends until the power button is clicked or the
-	/// stick is flashed.
+	/// Reboots the ESP32 into its ROM download mode, which holds the
+	/// boot pin low until the power button is clicked. A click then reboots
+	/// nothing where [`Self::BTN_CFG_1`] says so, and a probe's reset never
+	/// reads the pin again, so what starts the firmware is a watchdog reset:
+	/// `espflash board-info --after watchdog-reset`.
 	pub fn download_mode(&mut self) -> Result {
 		self.write8(Self::SYS_CMD, 0xA3)
 	}
@@ -200,6 +223,7 @@ pub fn attach_power_chips(world: &mut World) -> Result {
 		let mut pm1 = Pm1 {
 			i2c,
 			chip: entity,
+			button_down: false,
 			last_status: None,
 		};
 		let id = pm1.read8(Pm1::DEVICE_ID)?;
@@ -219,7 +243,7 @@ pub fn attach_power_chips(world: &mut World) -> Result {
 pub fn read_power_chips(
 	time: Res<Time>,
 	pm1: Option<NonSendMut<Pm1>>,
-	mut buttons: Query<&mut ButtonReading, With<Pm1PowerButton>>,
+	mut buttons: Query<&mut ButtonEdges, With<Pm1PowerButton>>,
 	mut chips: Query<(&mut PowerSources, &mut BatteryVoltage)>,
 ) -> Result {
 	let Some(mut pm1) = pm1 else {
@@ -227,8 +251,10 @@ pub fn read_power_chips(
 	};
 	let now = time.elapsed();
 	let pressed = pm1.power_button()?;
-	for mut reading in buttons.iter_mut() {
-		reading.read(pressed, now);
+	if !pressed.is_empty() {
+		for mut edges in buttons.iter_mut() {
+			edges.0.extend(pressed.iter().copied());
+		}
 	}
 	if pm1
 		.last_status
@@ -243,4 +269,20 @@ pub fn read_power_chips(
 	current_sources.set_if_neq(sources);
 	current_voltage.set_if_neq(voltage);
 	Ok(())
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	/// A click wholly between two reads is still a press and its release, and
+	/// a press already seen is not seen again.
+	#[beet::test]
+	fn a_click_between_reads_is_kept() {
+		Pm1::button_edges(false, 0x80).xpect_eq(vec![true, false]);
+		Pm1::button_edges(false, 0x81).xpect_eq(vec![true]);
+		Pm1::button_edges(true, 0x01).xpect_eq(vec![]);
+		Pm1::button_edges(true, 0x00).xpect_eq(vec![false]);
+		Pm1::button_edges(true, 0x81).xpect_eq(vec![false, true]);
+	}
 }

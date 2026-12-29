@@ -1,3 +1,5 @@
+cargo-features = ["trim-paths"]
+
 [package]
 edition      = "2024"
 name         = "beet_esp"
@@ -109,12 +111,18 @@ pixel = [
   "beet/template",
   "beet/ui",
   "dep:mipidsi",
+  "dep:embedded-hal",
   "dep:embedded-hal-bus",
   "dep:embedded-graphics-core",
 ]
 # The M5StickS3 by M5Stack (`board::M5StickS3`): its power chip, display and buttons,
 # and its flash layout as the firmware's `board::TargetBoard`.
 m5_stick_s3 = ["pixel"]
+# A finger on a board's display as its page's pointer (`surface::TouchPlugin`).
+touch = ["pixel", "beet/surface_input"]
+# The M5CoreS3 by M5Stack (`board::M5CoreS3`): its power chips, display and touch,
+# and its flash layout as the firmware's `board::TargetBoard`.
+m5_core_s3 = ["touch"]
 # Arduino Alvik robot driven over UART1 (the `alvik` module). The scene-carried
 # markers/components/actions compile on the host; the UART driver + transport
 # systems compile only under `device`. Turns on `led` for the universal
@@ -248,6 +256,7 @@ beet = { path = "../beet", default-features = false, features = [
 # A display's controller over SPI (the `pixel` feature): mipidsi drives it, the
 # bus shared through embedded-hal-bus, its colors embedded-graphics-core's.
 mipidsi = { version = "0.10.0", default-features = false, optional = true }
+embedded-hal = { version = "1.0.0", optional = true }
 embedded-hal-bus = { version = "0.3.0", optional = true }
 embedded-graphics-core = { version = "0.4.1", optional = true }
 
@@ -450,6 +459,9 @@ codegen-units = 1     # LLVM can perform better optimizations using a single thr
 debug         = 2     # prefer slower builds but better debugging experience
 lto           = 'fat'
 opt-level     = 's'
+# a panic names its file by crate and version, not by where this machine keeps
+# it, 25 KB of an image. Debug info keeps the paths a backtrace is read by.
+trim-paths    = "macro"
 
 # A host's tests (`just test-host`): none of `dev`'s tuning for the chip, whose
 # single optimised unit per crate costs gigabytes of memory for beet's.

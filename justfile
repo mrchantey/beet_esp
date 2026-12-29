@@ -77,6 +77,10 @@ test:
 test-m5-stick-s3:
 	scripts/board.sh test m5-stick-s3
 
+# The M5CoreS3's on-device tests.
+test-m5-core-s3:
+	scripts/board.sh test m5-core-s3
+
 # What builds without a board beside the boards' own firmware (`check-firmware`):
 # the on-device test binary, the firmware variants the example scenes need, each
 # example still Rust under exactly its `required-features`, and the host-compiled
@@ -85,8 +89,6 @@ check-all:
 	#!/usr/bin/env bash
 	set -euo pipefail
 	. ./esp-env.sh
-	# a check joins no network, so without a `.env` it builds with the example's placeholders
-	if [ ! -f .env ]; then set -a; . ./.env.example; set +a; fi
 	gate() {
 		echo "cargo $*"
 		log=$(cargo "$@" 2>&1) || { echo "$log"; exit 1; }
@@ -104,7 +106,8 @@ check-all:
 	gate build --no-default-features --features device,led --example led_scan
 	gate build --no-default-features --features ble --example bluetooth-client
 	gate build --no-default-features --features device,quickjs --example scripting_bench
-	gate test -p beet_esp --lib --no-run --no-default-features --features m5_stick_s3,scene_server,quickjs,flash_store
+	gate test -p beet_esp --lib --no-run --no-default-features --features m5_stick_s3,scene_server,quickjs
+	gate test -p beet_esp --lib --no-run --no-default-features --features m5_core_s3,scene_server,quickjs
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features --features led,alvik,router
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features --features flash_store
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features
@@ -133,10 +136,10 @@ check-documents:
 check-firmware:
 	#!/usr/bin/env bash
 	set -euo pipefail
-	if [ ! -f .env ]; then set -a; . ./.env.example; set +a; fi
 	scripts/board.sh check beet_esp alvik
 	scripts/board.sh check beet_esp devkit
 	scripts/board.sh check beet_esp m5-stick-s3
+	scripts/board.sh check beet_esp m5-core-s3
 	scripts/board.sh check proxy-box
 
 # The full suite without a board, as beet's `test-all` is its own, run each

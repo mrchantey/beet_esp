@@ -9,7 +9,7 @@ beet dump                             # print the device's current scene
 beet clear                            # despawn it and reset the hardware
 ```
 
-A document from beet's site is a scene too: on the M5StickS3, `beet load ../beet/site/routes/docs/design/counter.bsx` shows the counter its site serves on the stick's display, the front button its `PrimaryInput` and the side its `SecondaryInput`.
+A document from beet's site is a scene too: on the M5StickS3, `beet load ../beet/site/routes/docs/design/counter.bsx` shows the counter its site serves on the stick's display, the front button its `PrimaryInput` and the side its `SecondaryInput`, and on the M5CoreS3 each of its buttons is touched.
 
 Each scene opens with the `<RequireCfg/>` naming the firmware features it needs, so a push to a firmware lacking one is refused naming it. `just firmware <features>` builds a variant, ie `just firmware alvik,sockets`. A scene running on load carries `{RunOnReady}`, one reacting to an event `{RunOn<E>}`, and one installing a route `<RouteAction path="..">`, run with `beet run`.
 
@@ -38,4 +38,4 @@ The firmware adds its own leaves and pieces, each reflectable:
 - `src/flash_store/`: `<FlashStore/>`, the blob store on the board's own flash.
 - `src/extra/`: one-off pieces, the `{CountVisit}` counter, the `{StoredFiles}` and `{CountBoot}` routes over a store, the `{GreetEcho}` socket greeter and the perceive-act body.
 
-The firmware dev loop is `../main.bsx`'s `build`, `flash` and `monitor` routes, each a `<Command>` over `../scripts/board.sh`, `--board` naming the board (`alvik` by default, `m5-stick-s3` or `devkit`).
+The firmware dev loop is `../main.bsx`'s `build`, `flash` and `monitor` routes, each a `<Command>` over `../scripts/board.sh`, `--board` naming the board (`alvik` by default, `m5-stick-s3`, `m5-core-s3` or `devkit`).

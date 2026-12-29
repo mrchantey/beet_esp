@@ -1,0 +1,9 @@
+# The M5StickS3's flash layout for a firmware without `flash_store`, ie its
+# on-device tests, whose image is larger than the firmware's: `partitions.csv`
+# with the store's blocks given to the app. Flashing it loses what the board
+# stored.
+# Name,   Type, SubType,   Offset,   Size
+nvs,      data, nvs,       0x9000,   0x4000,
+phy_init, data, phy,       0xf000,   0x1000,
+factory,  app,  factory,   0x10000,  0x7e0000,
+secrets,  data, undefined, 0x7f0000, 0x10000,

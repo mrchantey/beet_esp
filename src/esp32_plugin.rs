@@ -5,6 +5,9 @@
 //! are claimed from [`Hardware`](crate::board::Hardware).
 
 use crate::esp32_utils::async_bridge::spawn_driver;
+use crate::esp32_utils::frame_pace::FramePace;
+use crate::esp32_utils::frame_pace::wake_runner;
+use crate::esp32_utils::pacer::Pacer;
 use alloc::sync::Arc;
 use beet::prelude::*;
 use core::cell::RefCell;
@@ -89,6 +92,7 @@ impl Plugin for Esp32Plugin {
 			// a pushed scene's `<RequireCfg cfg="feature:beet_esp/alvik"/>`
 			// verifies against this build and fails loudly with the missing list.
 			.add_plugins(CrateCheckPlugin)
+			.init_resource::<FramePace>()
 			.set_runner(esp_runner);
 		#[cfg(feature = "flash_store")]
 		app.register_type::<crate::flash_store::FlashStore>();
@@ -232,6 +236,7 @@ async fn sleep_driver() {
 				pending.retain(|(deadline, signal)| match *deadline <= now {
 					true => {
 						signal.signal(());
+						wake_runner();
 						false
 					}
 					false => true,
@@ -240,9 +245,6 @@ async fn sleep_driver() {
 		}
 	}
 }
-
-/// How long the schedule sleeps between ticks.
-const FRAME: Duration = Duration::from_millis(20);
 
 /// Bevy runner: hands the schedule to the embassy executor and runs forever, so
 /// callers just write `App::new()...run()`. The embassy
@@ -256,11 +258,13 @@ fn esp_runner(mut app: App) -> AppExit {
 	let executor = EXECUTOR.init(Executor::new());
 	executor.run(move |spawner| {
 		app.insert_non_send(spawner);
-		// Generic tick: advance the schedule, then yield a frame.
+		// Generic tick: advance the schedule, then rest as its pace says.
 		spawn_driver(spawner, async move {
+			let mut pacer = Pacer::default();
 			loop {
 				app.update();
-				Timer::after(FRAME).await;
+				let pace = *app.world().resource::<FramePace>();
+				pacer.next_frame(pace).await;
 			}
 		});
 	})

@@ -27,6 +27,7 @@
 //! The LED is the counter-example: it awaits [`Latest`] and writes RMT, never
 //! touching `&mut World`, so it needs no ECS-side helper at all.
 
+use super::frame_pace::wake_runner;
 #[cfg(feature = "device")]
 use alloc::boxed::Box;
 use core::future::Future;
@@ -83,13 +84,19 @@ impl<T, const N: usize> Queue<T, N> {
 	/// Enqueue without blocking. On a full queue the value is rejected and
 	/// returned in `Err` (drop-newest).
 	pub fn send(&self, value: T) -> Result<(), T> {
-		self.inner.try_send(value).map_err(|e| match e {
+		let sent = self.inner.try_send(value).map_err(|e| match e {
 			embassy_sync::channel::TrySendError::Full(v) => v,
-		})
+		});
+		// the world may be what takes it
+		wake_runner();
+		sent
 	}
 
 	/// Enqueue, waiting for room on a full queue.
-	pub async fn send_queued(&self, value: T) { self.inner.send(value).await; }
+	pub async fn send_queued(&self, value: T) {
+		self.inner.send(value).await;
+		wake_runner();
+	}
 
 	/// Await the next queued item.
 	pub async fn recv(&self) -> T { self.inner.receive().await }
@@ -192,7 +199,11 @@ impl<In, Out> Exchange<In, Out> {
 
 impl<Out> Reply<Out> {
 	/// Answer the call. Consumes `self`, so a call is answered at most once.
-	pub fn send(self, out: Out) { self.signal.signal(out); }
+	pub fn send(self, out: Out) {
+		self.signal.signal(out);
+		// the world may be what awaits it
+		wake_runner();
+	}
 }
 
 /// One pooled embassy task that drives any `'static` future to completion.

@@ -1,10 +1,16 @@
 //! The M5StickS3, declared: its pins, flash, power chip, display and
 //! buttons, and the bindings it ships.
 mod pm1;
+use crate::esp32_utils::frame_pace::FramePace;
 use crate::surface::*;
 use beet::exports::bevy::math::UVec2;
 use beet::prelude::material::classes;
 use beet::prelude::*;
+use esp_hal::psram::FlashFreq;
+use esp_hal::psram::PsramConfig;
+use esp_hal::psram::PsramMode;
+use esp_hal::psram::PsramSize;
+use esp_hal::psram::SpiRamFreq;
 pub use pm1::*;
 
 /// The M5StickS3 by M5Stack: an ESP32-S3-PICO-1 with 8 MB of flash and 8 MB of
@@ -24,14 +30,31 @@ impl M5StickS3 {
 	/// The flash, in bytes.
 	pub const FLASH: usize = 8 * 1024 * 1024;
 	/// The flash layout, its secrets in the last 64 KiB.
+	#[cfg(feature = "flash_store")]
 	pub const PARTITIONS: &'static [u8] =
 		include_bytes!("../../../boards/m5-stick-s3/partitions.csv");
+	/// The flash layout without a store, its secrets in the last 64 KiB.
+	#[cfg(not(feature = "flash_store"))]
+	pub const PARTITIONS: &'static [u8] =
+		include_bytes!("../../../boards/m5-stick-s3/partitions-storeless.csv");
 	/// The power chip, on I2C0 at SDA G47 and SCL G48, its GPIO2 the
 	/// display's rail.
 	pub const POWER_CHIP: M5Pm1 = M5Pm1 {
 		sda: 47,
 		scl: 48,
 		display_rail: Some(2),
+	};
+	/// The pins the chip keeps for itself: 19 and 20 its USB-Serial-JTAG, the
+	/// probe's link, and 26 to 37 the flash and octal PSRAM.
+	pub const RESERVED_PINS: &'static [u8] =
+		&[19, 20, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37];
+	/// Its PSRAM, at the 80 MHz M5Stack runs it.
+	pub const PSRAM: PsramConfig = PsramConfig {
+		mode: PsramMode::OctalSpi,
+		size: PsramSize::AutoDetect,
+		core_clock: None,
+		flash_frequency: FlashFreq::FlashFreq80m,
+		ram_frequency: SpiRamFreq::Freq80m,
 	};
 	/// No addressable LED: G48, the DevKit's, is the power chip's clock here.
 	pub const LED: Option<u8> = None;
@@ -54,13 +77,14 @@ impl M5StickS3 {
 			size: UVec2::new(135, 240),
 			offset: UVec2::new(52, 40),
 			inverted: true,
+			blue_first: false,
 			frequency_hz: 40_000_000,
 			pins: SpiPixelDisplayPins {
 				sck: 40,
 				mosi: 39,
 				cs: 41,
 				dc: 45,
-				reset: 21,
+				reset: Some(21),
 				backlight: Some(38),
 			},
 		}
@@ -166,13 +190,21 @@ pub struct M5StickS3Plugin;
 impl Plugin for M5StickS3Plugin {
 	fn build(&self, app: &mut App) {
 		app.add_plugins(SurfacePlugin)
+			// a page moves when a button, a request or a timer moves it. The
+			// power button alone is read by the frame, its chip remembering a
+			// press for as long
+			.insert_resource(FramePace::Reactive(Duration::from_millis(100)))
 			.register_type::<M5StickS3>()
 			.add_observer(assemble_stick)
 			.add_systems(
 				PreUpdate,
-				attach_power_chips.before(attach_pixel_displays),
-			)
-			.add_systems(Update, read_power_chips.before(debounce_buttons));
+				(
+					attach_power_chips.before(attach_pixel_displays),
+					read_power_chips
+						.after(attach_power_chips)
+						.before(press_buttons),
+				),
+			);
 	}
 }
 
@@ -180,126 +212,30 @@ impl Plugin for M5StickS3Plugin {
 #[cfg(all(test, feature = "scene_server", feature = "quickjs"))]
 mod test {
 	use super::*;
-	use crate::esp32_utils::async_utils::install_async_spawner;
-	use crate::scene::prelude::EspScenePlugin;
+	use crate::surface::counter_test::*;
 	use beet::exports::bevy::math::IRect;
 	use beet::exports::bevy::math::IVec2;
-	use beet::exports::bevy::time::TimePlugin;
 
-	/// beet's counter, the document its site serves, as the one pushed.
-	const COUNTER: &str =
-		include_str!("../../../../beet/site/routes/docs/design/counter.bsx");
-
-	/// The stick showing nothing, its display up. Claims the board's
-	/// hardware, so one test holds it.
-	fn stick() -> (App, Entity) {
-		let mut app = App::new();
-		app.add_plugins((TimePlugin, EspScenePlugin, M5StickS3Plugin))
-			.install_types::<RecordPlugin>();
-		install_async_spawner(&mut app);
-		let stick = app.world_mut().spawn(M5StickS3).id();
-		app.world_mut().flush();
-		settle(&mut app);
-		(app, stick)
-	}
-
-	/// Shows [`COUNTER`] on `stick`, painted and sent whole.
-	fn show_counter(app: &mut App, stick: Entity) {
-		BeetSceneRoot::load(
-			app.world_mut(),
-			&MediaBytes::new_bsx(COUNTER),
-			Some(stick),
-		)
-		.unwrap();
-		settle(app);
-	}
-
-	/// The mean time a frame takes with nothing changing.
-	fn still_frame(app: &mut App) -> Duration {
-		const FRAMES: u32 = 50;
-		let start = embassy_time::Instant::now();
-		for _ in 0..FRAMES {
-			app.update();
-		}
-		Duration::from_micros(start.elapsed().as_micros()) / FRAMES
-	}
-
-	/// Runs the frames an event script's record write takes to paint, then
-	/// those of whatever fades that started, ie a focused button's.
-	fn settle(app: &mut App) {
-		for _ in 0..4 {
-			app.update();
-		}
-		while app
-			.world_mut()
-			.query::<&VisualTransition>()
-			.iter(app.world())
-			.any(VisualTransition::is_animating)
-		{
-			app.update();
-		}
-	}
-
-	/// Presses and releases the control `name` of `display`, as a button's
-	/// driver does, then settles.
-	fn press(app: &mut App, display: Entity, name: &str) {
-		let control = app
-			.world_mut()
-			.query::<(Entity, &Control, &ControlOf)>()
-			.iter(app.world())
-			.find(|(_, control, surface)| {
-				surface.0 == display && control.name().as_str() == name
-			})
-			.map(|(entity, ..)| entity)
-			.unwrap();
-		app.world_mut().trigger(ControlInput::new(control, 1.));
-		app.world_mut().trigger(ControlInput::new(control, 0.));
-		settle(app);
-	}
-
-	/// How far `display`'s page is scrolled, which layout leaves out.
-	fn scrolled(app: &App, display: Entity) -> IVec2 {
-		app.world().get::<ScrollPosition>(display).unwrap().offset
-	}
-
-	/// The count's text and the rectangle it is drawn in on `display`.
-	fn count(app: &mut App, display: Entity) -> (String, IRect) {
-		let offset = scrolled(app, display);
-		let (count, text) = app
-			.world_mut()
-			.query_filtered::<(Entity, &Value), With<FieldRef>>()
-			.single(app.world())
-			.map(|(entity, value)| (entity, value.to_string()))
-			.unwrap();
-		let rect = app
-			.world_mut()
-			.query::<&InlineRects>()
-			.iter(app.world())
-			.flat_map(|spans| spans.0.iter())
-			.find(|(span, _)| *span == count)
-			.map(|(_, rect)| *rect)
-			.unwrap();
-		(
-			text,
-			IRect::from_corners(rect.min - offset, rect.max - offset),
-		)
-	}
-
-	/// Whether each of the buttons and the count is on `display` whole.
-	fn in_view(app: &mut App, display: Entity) -> Vec<bool> {
-		let offset = scrolled(app, display);
-		let height = M5StickS3::display().size.y as i32;
-		let count = count(app, display).1;
+	/// Presses and releases the button of `control` on `display`, as its driver
+	/// tells of it.
+	fn edges(app: &mut App, display: Entity, control: &str) {
 		app.world_mut()
-			.query::<(&Element, &LayoutRect)>()
-			.iter(app.world())
-			.filter(|(element, _)| element.tag() == "button")
-			.map(|(_, rect)| (rect.0.min.y - offset.y, rect.0.max.y - offset.y))
-			.chain([(count.min.y, count.max.y)])
-			.map(|(top, bottom)| top >= 0 && bottom <= height)
-			.collect()
+			.query::<(&SurfaceButton, &mut ButtonEdges)>()
+			.iter_mut(app.world_mut())
+			.filter(|(button, _)| {
+				button.surface == display && button.control.as_str() == control
+			})
+			.for_each(|(_, mut edges)| edges.0.extend([true, false]));
 	}
 
+
+	/// [`edges`], then settles.
+	fn press(app: &mut App, display: Entity, name: &str) {
+		edges(app, display, name);
+		settle(app);
+	}
+
+	/// The frame `display` shows, its bytes.
 	fn frame(app: &App, display: Entity) -> Vec<u8> {
 		app.world()
 			.get::<PixelBuffer>(display)
@@ -341,14 +277,33 @@ mod test {
 	/// buttons are on the display, the words above them scrolled away.
 	#[beet::test]
 	fn the_buttons_move_the_count_and_send_it_alone() {
-		let (mut app, display) = stick();
+		let (mut app, display) = board::<M5StickS3>(M5StickS3Plugin);
 		let empty = still_frame(&mut app);
 		show_counter(&mut app, display);
 		let still = still_frame(&mut app);
 		in_view(&mut app, display).xpect_eq(vec![true; 3]);
 		info!("a still frame: {empty:?} empty, {still:?} showing the counter");
-		(still < empty + Duration::from_millis(10)).xpect_true();
 		let width = M5StickS3::display().size.x as usize;
+		for name in ["the first press", "the second", "the third"] {
+			let shown = time_press(&mut app, display, name, |app| {
+				edges(app, display, M5StickS3::BUTTON_A)
+			});
+			(shown < Duration::from_millis(400)).xpect_true();
+			settle(&mut app);
+		}
+		// as many as a long frame holds
+		for _ in 0..3 {
+			edges(&mut app, display, M5StickS3::BUTTON_A);
+		}
+		settle(&mut app);
+		count(&mut app, display).0.xpect_eq("6");
+		for _ in 0..3 {
+			edges(&mut app, display, M5StickS3::BUTTON_B);
+		}
+		settle(&mut app);
+		for _ in 0..3 {
+			press(&mut app, display, M5StickS3::BUTTON_B);
+		}
 		// a first press focuses its button as a click does, repainting both
 		press(&mut app, display, M5StickS3::BUTTON_A);
 		count(&mut app, display).0.xpect_eq("1");
@@ -380,5 +335,6 @@ mod test {
 			.single(app.world())
 			.unwrap();
 		sources.usb.xpect_true();
+		(still < empty + Duration::from_millis(10)).xpect_true();
 	}
 }

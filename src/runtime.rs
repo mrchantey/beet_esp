@@ -6,9 +6,10 @@ use beet::prelude::*;
 
 /// Adds the chip bring-up and each capability plugin the enabled features
 /// allow: Wi-Fi with the `.env` static IP, the scene server and router, the
-/// on-board LED, the Alvik or the M5StickS3, scripting's registrations and the
-/// [`extra`](crate::extra) pieces. What runs is the entry's: pair it with a
-/// [`BakedEntry`], as `src/main.rs` does with `firmware.bsx`.
+/// on-board LED, the Alvik, the M5StickS3 or the M5CoreS3, scripting's
+/// registrations and the [`extra`](crate::extra) pieces. What runs is the
+/// entry's: pair it with a [`BakedEntry`], as `src/main.rs` does with
+/// `firmware.bsx`.
 ///
 /// Its runner never returns, so it needs a board; see
 /// [`#[beet_esp::main]`](crate::main).
@@ -31,6 +32,8 @@ impl Plugin for EspRuntimePlugin {
 		app.add_plugins(AlvikPlugin);
 		#[cfg(feature = "m5_stick_s3")]
 		app.add_plugins(M5StickS3Plugin);
+		#[cfg(feature = "m5_core_s3")]
+		app.add_plugins(M5CoreS3Plugin);
 		#[cfg(feature = "action")]
 		app.add_plugins(ExtraPlugin);
 	}

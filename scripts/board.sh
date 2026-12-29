@@ -29,8 +29,8 @@
 #   box-client  WIFI_SSID, WIFI_PASSWORD (the box's network), PROXY_USERNAME,
 #               PROXY_PASSWORD
 #
-# The boards the scene server, `beet_esp`, is built for: `alvik`, `m5-stick-s3`
-# and `devkit`, a bare ESP32-S3. The proxy box is built for one.
+# The boards the scene server, `beet_esp`, is built for: `alvik`, `m5-stick-s3`,
+# `m5-core-s3` and `devkit`, a bare ESP32-S3. The proxy box is built for one.
 #
 # With more than one probe connected, name the board with probe-rs's own
 # `PROBE_RS_PROBE=<VID:PID:serial>`, from `probe-rs list`.
@@ -209,9 +209,10 @@ features() {
 	beet_esp:alvik) echo "--features alvik,mdns,secure,sockets" ;;
 	# 8 MB of flash, so what a document on its display names and no more
 	beet_esp:m5-stick-s3) echo "--no-default-features --features m5_stick_s3,scene_server,quickjs,flash_store" ;;
+	beet_esp:m5-core-s3) echo "--no-default-features --features m5_core_s3,scene_server,quickjs" ;;
 	beet_esp:devkit) echo "" ;;
 	proxy-box:*) die "\`proxy-box\` is built for one board, name none" ;;
-	beet_esp:*) die "unknown board \`${2:-}\`: alvik, m5-stick-s3 or devkit" ;;
+	beet_esp:*) die "unknown board \`${2:-}\`: alvik, m5-stick-s3, m5-core-s3 or devkit" ;;
 	*) die "unknown firmware \`$1\`: proxy-box or beet_esp" ;;
 	esac
 }
@@ -225,6 +226,7 @@ features() {
 # `HealthPlugin` logs).
 profile() {
 	case ${1:-} in
+	m5-core-s3) echo "--config env.ESP_ALLOC_CONFIG_HEAP_ALGORITHM=\"TLSF\"" ;;
 	m5-stick-s3)
 		echo "--config profile.release.opt-level=\"z\" --config unstable.build-std-features=[\"optimize_for_size\"] --config env.ESP_ALLOC_CONFIG_HEAP_ALGORITHM=\"TLSF\""
 		;;
@@ -262,7 +264,11 @@ check() {
 # the on-device tests of board $1's firmware, built as it ships
 test_board() {
 	local board=${1:?board} args
-	args="--release -p beet_esp --lib $(features beet_esp "$board") $(profile "$board")"
+	local features
+	features=$(features beet_esp "$board")
+	# the harness leaves the stick no room for a store, whose tests the DevKit runs
+	[[ $board != m5-stick-s3 ]] || features=${features/,flash_store/}
+	args="--release -p beet_esp --lib $features $(profile "$board")"
 	. ./esp-env.sh
 	require_probe
 	local cargo=cargo
