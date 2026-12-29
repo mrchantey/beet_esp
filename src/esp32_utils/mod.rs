@@ -8,12 +8,17 @@
 pub mod async_bridge;
 #[cfg(feature = "device")]
 pub mod flash_secrets;
+pub mod frame_pace;
 #[cfg(feature = "device")]
 pub mod health;
 #[cfg(feature = "device")]
 pub mod heap_usage;
 #[cfg(feature = "device")]
 pub mod mem;
+
+// only a device runs frames, and the host tests when they are due
+#[cfg(any(test, feature = "device"))]
+pub mod pacer;
 
 #[cfg(all(feature = "device", feature = "action"))]
 pub mod async_utils;
@@ -26,6 +31,8 @@ pub mod prelude {
 	pub use super::async_bridge;
 	#[cfg(feature = "device")]
 	pub use super::flash_secrets::*;
+	pub use super::frame_pace::FramePace;
+	pub use super::frame_pace::wake_runner;
 	#[cfg(feature = "device")]
 	pub use super::health::*;
 	#[cfg(feature = "device")]

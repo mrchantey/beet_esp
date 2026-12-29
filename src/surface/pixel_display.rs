@@ -1,13 +1,17 @@
 //! A display on SPI showing the [`PixelBuffer`] on its entity, sent the
 //! rectangles each frame repainted and nothing else.
+use super::PixelDisplayModel;
 use crate::board::Hardware;
 use alloc::boxed::Box;
 use beet::exports::bevy::math::IRect;
 use beet::exports::bevy::math::IVec2;
 use beet::exports::bevy::math::UVec2;
 use beet::prelude::*;
+use core::convert::Infallible;
 use embedded_graphics_core::pixelcolor::Rgb565;
 use embedded_graphics_core::pixelcolor::raw::RawU16;
+use embedded_hal::digital::ErrorType;
+use embedded_hal::digital::OutputPin;
 use embedded_hal_bus::spi::ExclusiveDevice;
 use esp_hal::Blocking;
 use esp_hal::delay::Delay;
@@ -19,8 +23,8 @@ use esp_hal::spi::Mode;
 use esp_hal::spi::master::Spi;
 use esp_hal::time::Rate;
 use mipidsi::interface::SpiInterface;
-use mipidsi::models::ST7789;
 use mipidsi::options::ColorInversion;
+use mipidsi::options::ColorOrder;
 
 /// A display on the SPI2 bus, the [`PixelBuffer`] on its entity the frame it
 /// shows: a board declares its controller, geometry and pins, and
@@ -35,19 +39,14 @@ pub struct SpiPixelDisplay {
 	pub size: UVec2,
 	/// Where the visible pixels sit in the controller's memory.
 	pub offset: UVec2,
-	/// Whether the controller inverts every color, as the M5StickS3's does.
+	/// Whether the controller inverts every color, as the M5 boards' do.
 	pub inverted: bool,
+	/// Whether the glass is wired blue first, as the M5CoreS3's is.
+	pub blue_first: bool,
 	/// The bus clock, in hertz.
 	pub frequency_hz: u32,
 	/// The pins it is wired to.
 	pub pins: SpiPixelDisplayPins,
-}
-
-/// A display's controller.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect)]
-pub enum PixelDisplayModel {
-	/// Sitronix ST7789, the M5StickS3's.
-	St7789,
 }
 
 /// The pins of an [`SpiPixelDisplay`], by GPIO number.
@@ -61,8 +60,9 @@ pub struct SpiPixelDisplayPins {
 	pub cs: u8,
 	/// Data or command.
 	pub dc: u8,
-	/// The controller's reset.
-	pub reset: u8,
+	/// The controller's reset, where a pin holds it. A board resetting it
+	/// through another chip does so before [`attach_pixel_displays`].
+	pub reset: Option<u8>,
 	/// The backlight, held high, where the board drives it from a pin.
 	pub backlight: Option<u8>,
 }
@@ -73,21 +73,39 @@ pub struct SpiPixelDisplayPins {
 #[reflect(Component)]
 pub struct PixelDisplayFlush(pub Vec<IRect>);
 
-/// The ST7789 behind its SPI interface.
-type St7789Display = mipidsi::Display<
+/// A controller behind its SPI interface.
+type ControllerDisplay = mipidsi::Display<
 	SpiInterface<
 		'static,
 		ExclusiveDevice<Spi<'static, Blocking>, Output<'static>, Delay>,
 		Output<'static>,
 	>,
-	ST7789,
-	Output<'static>,
+	PixelDisplayModel,
+	ResetPin,
 >;
+
+/// A controller's reset, driven where a pin holds it.
+struct ResetPin(Option<Output<'static>>);
+
+impl ErrorType for ResetPin {
+	type Error = Infallible;
+}
+
+impl OutputPin for ResetPin {
+	fn set_low(&mut self) -> Result<(), Self::Error> {
+		self.0.iter_mut().for_each(Output::set_low);
+		Ok(())
+	}
+	fn set_high(&mut self) -> Result<(), Self::Error> {
+		self.0.iter_mut().for_each(Output::set_high);
+		Ok(())
+	}
+}
 
 /// A brought up display. A non-send resource entry, as its SPI driver is
 /// `!Send`.
 struct PixelDisplayDriver {
-	display: St7789Display,
+	display: ControllerDisplay,
 	/// Held so the backlight stays driven.
 	_backlight: Option<Output<'static>>,
 }
@@ -151,15 +169,20 @@ fn bring_up(config: &SpiPixelDisplay) -> Result<PixelDisplayDriver> {
 		true => ColorInversion::Inverted,
 		false => ColorInversion::Normal,
 	};
-	let mut controller = match config.model {
-		PixelDisplayModel::St7789 => mipidsi::Builder::new(ST7789, interface)
-			.display_size(config.size.x as u16, config.size.y as u16)
-			.display_offset(config.offset.x as u16, config.offset.y as u16)
-			.invert_colors(inversion)
-			.reset_pin(output(pins.reset, Level::High)?)
-			.init(&mut Delay::new())
-			.map_err(|err| bevyhow!("display init: {err:?}"))?,
+	let order = match config.blue_first {
+		true => ColorOrder::Bgr,
+		false => ColorOrder::Rgb,
 	};
+	// a board without the pin has reset the controller already
+	let reset = pins.reset.map(|pin| output(pin, Level::High)).transpose()?;
+	let mut controller = mipidsi::Builder::new(config.model, interface)
+		.display_size(config.size.x as u16, config.size.y as u16)
+		.display_offset(config.offset.x as u16, config.offset.y as u16)
+		.invert_colors(inversion)
+		.color_order(order)
+		.reset_pin(ResetPin(reset))
+		.init(&mut Delay::new())
+		.map_err(|err| bevyhow!("display init: {err:?}"))?;
 	// black until the surface's first frame
 	let black = core::iter::repeat_n(
 		Rgb565::from(RawU16::new(0)),
@@ -217,7 +240,7 @@ pub fn flush_pixel_displays(
 
 /// Sends the pixels of `rect`, clipped to the surface, row by row.
 fn send(
-	display: &mut St7789Display,
+	display: &mut ControllerDisplay,
 	buffer: &PixelBuffer,
 	rect: IRect,
 ) -> Result {

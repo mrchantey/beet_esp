@@ -67,7 +67,6 @@ use core::mem::MaybeUninit;
 use esp_alloc::HeapRegion;
 use esp_hal::peripherals::Peripherals;
 use esp_hal::psram::Psram;
-use esp_hal::psram::PsramConfig;
 
 /// A binary-local internal-SRAM reserve buffer of `N` bytes, donated to the
 /// internal heap by [`init_esp`].
@@ -141,7 +140,7 @@ unsafe fn init_mem(
 			.with_cpu_clock(esp_hal::clock::CpuClock::max()),
 	);
 
-	// Auto-detects octal vs quad and the size; warns (does not panic) if no chip
+	// Wired as the board says, its size detected; warns (does not panic) if no chip
 	// is present, leaving `raw_parts` empty so we simply skip the region.
 	//
 	// `Psram::new` wants `PSRAM<'static>`, which we can't move out of the
@@ -150,7 +149,7 @@ unsafe fn init_mem(
 	// steal a second `'static` handle for it; the original in `p` is never used
 	// again (PSRAM is not exposed as a peripheral resource).
 	let psram_peri = unsafe { esp_hal::peripherals::PSRAM::steal() };
-	let psram = Psram::new(psram_peri, PsramConfig::default());
+	let psram = Psram::new(psram_peri, crate::board::TargetBoard::PSRAM);
 	let (psram_start, psram_size) = psram.raw_parts();
 	let info = PsramInfo {
 		start: psram_start as usize,

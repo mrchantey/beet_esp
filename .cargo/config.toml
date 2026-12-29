@@ -23,6 +23,9 @@ rustflags = [
 # crash mid-compile. 32 MiB is comfortably above the overflow; it is a reservation,
 # not committed memory.
 RUST_MIN_STACK = "33554432"
+# the whole of the SRAM the chip keeps for its data cache, since the world lives
+# in PSRAM behind it. The half left out by default is in no heap of ours.
+ESP_HAL_CONFIG_DATA_CACHE_SIZE = "64KB"
 # C deps (currently only rquickjs's bundled QuickJS engine under the `quickjs`
 # feature) are compiled by the espup bare-metal toolchain, which ships newlib —
 # so the engine's libc/libm calls resolve. Inert unless a crate compiles C.
@@ -52,4 +55,5 @@ CFLAGS_xtensa_esp32s3_none_elf = "-mlongcalls -D__STDC_NO_ATOMICS__ -fno-stack-p
 target = "xtensa-esp32s3-none-elf"
 
 [unstable]
+trim-paths = true
 build-std = ["alloc", "core"]

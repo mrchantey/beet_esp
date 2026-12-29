@@ -1,5 +1,6 @@
 //! The chip's pins and buses, each claimed once by the part a board wires to
 //! it.
+use super::TargetBoard;
 use beet::prelude::*;
 use core::cell::Cell;
 use critical_section::Mutex;
@@ -21,22 +22,17 @@ static CLAIMED_PINS: Mutex<Cell<u64>> = Mutex::new(Cell::new(0));
 static CLAIMED_BUSES: Mutex<Cell<u64>> = Mutex::new(Cell::new(0));
 
 impl Hardware {
-	/// The pins the chip keeps for itself: 19 and 20 its USB-Serial-JTAG, the
-	/// probe's link, and 26 to 37 the flash and octal PSRAM.
-	pub const RESERVED: &'static [u8] =
-		&[19, 20, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37];
-
 	/// Claims pin `number`.
 	///
 	/// ## Errors
 	///
-	/// Errors when the chip has no such pin, keeps it ([`Self::RESERVED`]),
-	/// or it is already claimed.
+	/// Errors when the chip has no such pin, the board keeps it for the flash,
+	/// PSRAM or USB (its `RESERVED_PINS`), or it is already claimed.
 	pub fn pin(number: u8) -> Result<AnyPin<'static>> {
 		if number > 48 || (22..=25).contains(&number) {
 			bevybail!("the ESP32-S3 has no GPIO{number}");
 		}
-		if Self::RESERVED.contains(&number) {
+		if TargetBoard::RESERVED_PINS.contains(&number) {
 			bevybail!(
 				"GPIO{number} is the chip's own, its flash, PSRAM or USB"
 			);
@@ -47,6 +43,30 @@ impl Hardware {
 		// SAFETY: the bit above hands each pin out once, and nothing else
 		// takes a GPIO: `Esp32Plugin` drops the chip's own pin handles.
 		Ok(unsafe { AnyPin::steal(number) })
+	}
+
+	/// Lends unclaimed `pins` to `func`, ie to ask a chip on them what it is,
+	/// each free again for the part that claims it.
+	///
+	/// ## Errors
+	///
+	/// Errors as [`Self::pin`] does.
+	pub fn lend_pins<const COUNT: usize, T>(
+		pins: [u8; COUNT],
+		func: impl for<'a> FnOnce([AnyPin<'a>; COUNT]) -> T,
+	) -> Result<T> {
+		for number in pins {
+			Self::pin(number)?;
+		}
+		// SAFETY: each claimed just above, its handle dropped there, and lent
+		// no longer than `func` runs
+		let out = func(pins.map(|number| unsafe { AnyPin::steal(number) }));
+		critical_section::with(|cs| {
+			let cell = CLAIMED_PINS.borrow(cs);
+			let lent = pins.iter().fold(0u64, |bits, pin| bits | 1 << pin);
+			cell.set(cell.get() & !lent);
+		});
+		Ok(out)
 	}
 
 	/// Claims the bus `T`.
