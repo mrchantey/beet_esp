@@ -26,12 +26,6 @@ rustc-ice-*
 # a source directory's compiled form, every `beet` launch's packages and their
 # spaces, which package each entry last compiled to, and what each file last
 # synced at
-.beet/pds
-.beet/pds.*
-.beet/entries
-.beet/sync
-
-# a source directory's compiled form, every launch's and `beet compile`'s
 **/.beet/pds
 **/.beet/pds.*
 **/.beet/entries
