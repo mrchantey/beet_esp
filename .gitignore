@@ -27,12 +27,12 @@ rustc-ice-*
 # spaces, which package each entry last compiled to, and what each file last
 # synced at
 .beet/pds
-.beet/pds.lock
+.beet/pds.*
 .beet/entries
 .beet/sync
 
 # a source directory's compiled form, every launch's and `beet compile`'s
 **/.beet/pds
-**/.beet/pds.lock
+**/.beet/pds.*
 **/.beet/entries
 **/.beet/sync
