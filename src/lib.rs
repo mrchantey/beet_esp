@@ -78,8 +78,11 @@ pub mod esp32_utils;
 pub mod scripting;
 // Cross-cutting utilities: the WS2812 LED and the RNG backend.
 pub mod utils;
-// A board's display and buttons as a beet pixel surface and its controls.
+// The page a board's display shows, a surface's half that needs no chip.
 #[cfg(feature = "pixel")]
+pub mod page;
+// A board's display and buttons as a beet pixel surface and its controls.
+#[cfg(all(feature = "device", feature = "pixel"))]
 pub mod surface;
 // ESP-specific scene wiring on top of the upstream scene server (which loads the
 // device's real routes over the wire).
@@ -92,7 +95,6 @@ pub mod scene;
 #[cfg(feature = "action")]
 pub mod extra;
 // The firmware runtime a binary pairs with its baked entry.
-#[cfg(feature = "device")]
 pub mod runtime;
 
 pub mod prelude {
@@ -112,7 +114,6 @@ pub mod prelude {
 	pub use crate::flash_store::prelude::*;
 	#[cfg(feature = "device")]
 	pub use crate::main;
-	#[cfg(feature = "device")]
 	pub use crate::runtime::*;
 	#[cfg(feature = "scene_server")]
 	pub use crate::scene::prelude::*;
@@ -123,6 +124,8 @@ pub mod prelude {
 	#[cfg(feature = "wifi")]
 	pub use crate::net::*;
 	#[cfg(feature = "pixel")]
+	pub use crate::page::*;
+	#[cfg(all(feature = "device", feature = "pixel"))]
 	pub use crate::surface::*;
 	#[cfg(feature = "led")]
 	pub use crate::utils::prelude::*;

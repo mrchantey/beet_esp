@@ -12,9 +12,10 @@ fn main() {
 	}
 }
 
-// Whether this builds firmware, rather than the types and tests a host compiles.
+// Whether this builds firmware, rather than the types and tests a host compiles
+// or the stand-in, linked for another chip.
 fn for_the_chip() -> bool {
-	std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "none")
+	std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch == "xtensa")
 }
 
 // The `quickjs` feature compiles the QuickJS C engine, whose objects reference

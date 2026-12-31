@@ -18,9 +18,9 @@
 
 # beet, beside this repository as every clone lays them out
 beet_dir := justfile_directory() / ".." / "beet"
-# The nightly `just fmt` runs `rustfmt.toml` (synced from beet) under, never the
-# esp toolchain. Pinned to match `../beet` so both trees format identically; bump
-# the two together.
+# The nightly `just fmt` runs `rustfmt.toml` (synced from beet) under and
+# `just size` builds with, never the esp toolchain. Pinned to match `../beet` so
+# both trees format identically; bump the two together, and keep sizes anew.
 fmt-toolchain := 'nightly-2026-07-02'
 # What builds the `beet` CLI: a shared machine queues its builds. A suite passes
 # `cargo=cargo`, building in the turn it was given.
@@ -71,6 +71,15 @@ firmware features="":
 # The tests that need no chip, the flash store's over a simulated flash among them.
 test-host:
 	. ./esp-env.sh && cargo test -p beet_esp --lib --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features --features flash_store --profile host
+
+# How large a firmware is of Beet, its growth since the size last kept named by
+# crate, and refused past the budget `main.bsx` gives it. Needs no esp toolchain:
+# it links the `stand-in` for a Cortex-M. `--keep` keeps the size, ie
+# `just size m5-stick-s3 --keep`.
+size *args:
+	rustup component list --toolchain {{ fmt-toolchain }} 2>/dev/null | grep -q '^rust-src (installed)' \
+		|| rustup toolchain install {{ fmt-toolchain }} --profile minimal --component rust-src
+	SIZE_TOOLCHAIN={{ fmt-toolchain }} scripts/firmware-size.py {{ args }}
 
 # On-device unit tests (beet's own harness over semihosting).
 test:

@@ -88,11 +88,11 @@ impl Plugin for Esp32Plugin {
 			// Bevy's `Time`, ticked each frame off `Instant::now()` (backed by
 			// `install_bevy_clock` above). Gives systems a `Res<Time>` instead of
 			// a hand-rolled `Instant` compare.
-			.add_plugins(beet::exports::bevy::time::TimePlugin)
+			.install_types::<beet::exports::bevy::time::TimePlugin>()
 			// the cfg-requirement machinery + this firmware's compiled surface, so
 			// a pushed scene's `<RequireCfg cfg="feature:beet_esp/alvik"/>`
 			// verifies against this build and fails loudly with the missing list.
-			.add_plugins(CrateCheckPlugin)
+			.install_types::<CrateCheckPlugin>()
 			.init_resource::<FramePace>()
 			.set_runner(esp_runner);
 		#[cfg(feature = "flash_store")]

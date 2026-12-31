@@ -11,7 +11,7 @@ mod pixel_display;
 mod pixel_display_model;
 #[cfg(feature = "touch")]
 mod touch;
-use beet::prelude::material::MaterialStylePlugin;
+use crate::page::PagePlugin;
 use beet::prelude::*;
 pub use display_board::*;
 pub use pixel_display::*;
@@ -19,45 +19,37 @@ pub use pixel_display_model::*;
 #[cfg(feature = "touch")]
 pub use touch::*;
 
-/// A board's surfaces: the pixel surface painted each frame after
-/// [`Update`] in the Material theme, focus and the input model, the records
-/// and event scripts a document binds, its [`SpiPixelDisplay`]s brought up
-/// and flushed, and its [`SurfaceButton`]s read. A board's plugin adds its own parts
-/// and bindings beside it.
+/// A board's surfaces: its [`PagePlugin`], its [`SpiPixelDisplay`]s brought up
+/// and flushed, and its [`SurfaceButton`]s read. A board's plugin adds its own
+/// parts and bindings beside it.
 pub struct SurfacePlugin;
 
 impl Plugin for SurfacePlugin {
 	fn build(&self, app: &mut App) {
-		app.install_types::<(
-			PixelPlugin,
-			RealtimeParsePlugin,
-			FocusPlugin,
-			MaterialStylePlugin,
-			RecordPlugin,
-		)>()
-		.insert_non_send(PixelDisplayDrivers::default())
-		.add_systems(PreUpdate, (attach_gpio_buttons, attach_pixel_displays))
-		// before the frame's scripts are served, so a press is shown by the
-		// frame that hears it
-		.add_systems(
-			PreUpdate,
-			(read_gpio_buttons, press_buttons)
-				.chain()
-				.after(attach_gpio_buttons)
-				.before(async_world_sync_point::<BeetAsyncSyncPoint>),
-		)
-		.add_systems(PostParseTree, flush_pixel_displays.after(PixelRenderSet));
-		#[cfg(feature = "scripting")]
-		app.install_types::<EventScriptPlugin>();
-		// building an engine is a third of what a press takes
-		#[cfg(feature = "quickjs")]
-		app.install_types::<SpareEnginePlugin>();
+		app.install_types::<PagePlugin>()
+			.insert_non_send(PixelDisplayDrivers::default())
+			.add_systems(
+				PreUpdate,
+				(attach_gpio_buttons, attach_pixel_displays),
+			)
+			// before the frame's scripts are served, so a press is shown by the
+			// frame that hears it
+			.add_systems(
+				PreUpdate,
+				(read_gpio_buttons, press_buttons)
+					.chain()
+					.after(attach_gpio_buttons)
+					.before(async_world_sync_point::<BeetAsyncSyncPoint>),
+			)
+			.add_systems(
+				PostParseTree,
+				flush_pixel_displays.after(PixelRenderSet),
+			);
 	}
 }
 
-/// A board's surface under a finger: [`SurfacePlugin`] with the pointer and
-/// what a page needs to be used by one ([`SurfaceInputPlugin`]), told of by
-/// each touch controller on the board's I2C bus.
+/// A board's surface under a finger: [`SurfacePlugin`], its page's pointer told
+/// of by each touch controller on the board's I2C bus.
 #[cfg(feature = "touch")]
 pub struct TouchPlugin;
 
@@ -65,7 +57,6 @@ pub struct TouchPlugin;
 impl Plugin for TouchPlugin {
 	fn build(&self, app: &mut App) {
 		app.add_plugins(SurfacePlugin)
-			.install_types::<SurfaceInputPlugin>()
 			.add_observer(point_by_touch)
 			.add_systems(
 				PreUpdate,
