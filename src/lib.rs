@@ -95,6 +95,7 @@ pub mod scene;
 #[cfg(feature = "action")]
 pub mod extra;
 // The firmware runtime a binary pairs with its baked entry.
+#[cfg(any(feature = "device", feature = "stand_in"))]
 pub mod runtime;
 
 pub mod prelude {
@@ -114,6 +115,7 @@ pub mod prelude {
 	pub use crate::flash_store::prelude::*;
 	#[cfg(feature = "device")]
 	pub use crate::main;
+	#[cfg(any(feature = "device", feature = "stand_in"))]
 	pub use crate::runtime::*;
 	#[cfg(feature = "scene_server")]
 	pub use crate::scene::prelude::*;

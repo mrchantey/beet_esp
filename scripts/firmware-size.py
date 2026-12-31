@@ -6,10 +6,10 @@ as the runtime `main.bsx` declares it, and prints its size beside the last one
 kept in `sizes/<runtime>.json`, naming what grew. `--keep` keeps this one.
 `--elf <file>` weighs a binary already built, ie the firmware itself.
 
-The bound is the `size_budget_kib` the runtime declares. The image a board
-holds has its drivers beside what the stand-in links and is for another chip,
-so `beyond` in the kept file is how much larger it was measured to be, by
-`--image <bytes>` with the size `board.sh build` prints for the same commits.
+The bound is the `size_budget_kib` the runtime declares, held to by an estimate:
+the image `board.sh build` last measured, told here by `--keep --image <bytes>`
+on the same commits, and what the stand-in has grown since, by `ON_THE_CHIP`.
+A driver's own growth is in neither, so the image is measured again after one.
 """
 import argparse
 import collections
@@ -28,7 +28,12 @@ TARGET = "thumbv7em-none-eabihf"
 TOOLCHAIN = os.environ["SIZE_TOOLCHAIN"]
 # parts the stand-in cannot link: the chip's, and C, which wants its compiler
 UNLINKED = {"device", "beet/quickjs", "dep:rquickjs", "dep:littlefs2"}
-# growth smaller than this is not named
+# How much larger Beet's growth is on the chip than here: Xtensa code is less
+# dense than Thumb, and the script engine and drivers compile more of Beet. On
+# the M5StickS3 it was 1.3 to 1.4 over three mains, and an estimate by this was
+# within 3,100 bytes of each image.
+ON_THE_CHIP = 1.4
+# growth smaller than this is not named, a folder alone moving a size by as much
 NOISE = 1024
 
 
@@ -89,7 +94,7 @@ def build(name, features):
         cwd=ROOT, check=True, text=True, capture_output=True,
     ).stdout.split()
     cargo = ["cargo", f"+{TOOLCHAIN}", "build"]
-    subprocess.run(
+    built = subprocess.run(
         [
             *cargo, "--release", "--bin", "stand-in", "--target", TARGET,
             "--config", "profile.release.debug=false",
@@ -97,8 +102,10 @@ def build(name, features):
             *profile,
             "--no-default-features", "--features", ",".join(["stand_in", *features]),
         ],
-        cwd=ROOT, check=True,
+        cwd=ROOT,
     )
+    if built.returncode:
+        sys.exit("the stand-in does not build, so has no size")
     target = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
     return target / TARGET / "release" / "stand-in"
 
@@ -135,7 +142,7 @@ def weigh(elf):
             seen.add((shndx, value))
             end = data.index(b"\0", names + name)
             modules[module_of(data[names + name:end].decode())] += size
-    modules["(unnamed)"] = total - sum(modules.values())
+    modules["(no symbol)"] = total - sum(modules.values())
     return total, modules
 
 
@@ -163,7 +170,7 @@ def module_of(symbol):
         if len(match[2]) >= int(match[1]) and not match[2].startswith("beet_fork"):
             return path_from(symbol, match.start())
     match = re.search(r"C(?:s[0-9A-Za-z]*_)?(\d+)([a-z_]\w*)", symbol)
-    return match[2][:int(match[1])] if match else "(unnamed)"
+    return match[2][:int(match[1])] if match else "(no symbol)"
 
 
 def revision(directory):
@@ -203,10 +210,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("runtime", nargs="?", default="m5-stick-s3")
     parser.add_argument("--keep", action="store_true", help="keep this size to compare the next with")
-    parser.add_argument("--image", type=int, help="the bytes of the real image at these commits, kept as what it holds beyond the stand-in")
+    parser.add_argument("--image", type=int, help="with `--keep`, the bytes of the runtime's own image at these commits")
     parser.add_argument("--elf", type=Path, help="weigh this binary and build nothing")
     parser.add_argument("--features", action="store_true", help="print the features the stand-in links and those it leaves out, and build nothing")
     args = parser.parse_args()
+    if args.image and not args.keep:
+        parser.error("`--image` is kept, so needs `--keep`")
 
     if args.elf:
         total, modules = weigh(args.elf)
@@ -233,7 +242,7 @@ def main():
             print(f"kept by {kept['toolchain']} and this by {TOOLCHAIN}, so part of that is the compiler's")
         print_growth(kept["modules"], modules)
 
-    beyond = args.image - total if args.image else kept.get("beyond")
+    image = {"bytes": args.image, "stand_in": total} if args.image else kept.get("image")
     if args.keep:
         file.parent.mkdir(exist_ok=True)
         file.write_text(json.dumps({
@@ -241,18 +250,18 @@ def main():
             "beet_esp": revision(ROOT),
             "toolchain": TOOLCHAIN,
             "bytes": total,
-            "beyond": beyond,
+            "image": image,
             "modules": dict(sorted(modules.items())),
         }, indent="\t") + "\n")
         print(f"kept in {file.relative_to(ROOT)}")
 
-    if budget and beyond is not None:
-        image = total + beyond
-        print(f"the image is about {image:,} bytes, of a budget of {budget:,}")
-        if image > budget:
-            sys.exit(f"`{args.runtime}` is about {kib(image - budget)} over its budget: cut what it holds")
+    if not image:
+        print("held to no budget until `--keep --image` tells what the image is")
     elif budget:
-        print("held to no budget: `--image` has never told how much larger the real one is")
+        estimate = image["bytes"] + int((total - image["stand_in"]) * ON_THE_CHIP)
+        print(f"the image is about {estimate:,} bytes, of a budget of {budget:,}")
+        if estimate > budget:
+            sys.exit(f"`{args.runtime}` is about {kib(estimate - budget)} over its budget: cut what it holds")
 
 
 if __name__ == "__main__":
