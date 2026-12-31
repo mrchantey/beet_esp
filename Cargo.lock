@@ -928,6 +928,7 @@ version = "0.0.9"
 dependencies = [
  "async-lock",
  "beet_action",
+ "beet_av",
  "beet_core",
  "beet_net",
  "beet_scene",

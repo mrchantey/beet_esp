@@ -21,7 +21,7 @@ pub use touch::*;
 
 /// A board's surfaces: the pixel surface painted each frame after
 /// [`Update`] in the Material theme, focus and the input model, the records
-/// and click scripts a document binds, its [`SpiPixelDisplay`]s brought up
+/// and event scripts a document binds, its [`SpiPixelDisplay`]s brought up
 /// and flushed, and its [`SurfaceButton`]s read. A board's plugin adds its own parts
 /// and bindings beside it.
 pub struct SurfacePlugin;
@@ -48,7 +48,7 @@ impl Plugin for SurfacePlugin {
 		)
 		.add_systems(PostParseTree, flush_pixel_displays.after(PixelRenderSet));
 		#[cfg(feature = "scripting")]
-		app.install_types::<ClickScriptPlugin>();
+		app.install_types::<EventScriptPlugin>();
 		// building an engine is a third of what a press takes
 		#[cfg(feature = "quickjs")]
 		app.install_types::<SpareEnginePlugin>();
