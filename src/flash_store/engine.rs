@@ -7,6 +7,8 @@ use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
+use beet::prelude::error;
+use beet::prelude::percent_ext;
 use core::ops::Range;
 use embedded_storage::nor_flash::NorFlash;
 use littlefs2::fs::Allocation;
@@ -24,6 +26,9 @@ pub const SECTOR: usize = 4096;
 const ROOT: &str = "blobs";
 /// Where a blob is written before it is renamed into place.
 const STAGED: &str = "staged";
+/// What a path holds as it is, beside letters and digits: printable ASCII, all
+/// littlefs2 can name, but for the `%` opening an escape.
+const NAMED: &str = " !\"#$&'()*+,-./:;<=>?@[\\]^_`{|}~";
 
 /// Blobs at paths in a partition of a NOR flash, each write whole or absent
 /// whenever the power goes.
@@ -35,11 +40,13 @@ const STAGED: &str = "staged";
 /// finished, so:
 ///
 /// - without one nothing was ever stored, and the first write formats
-/// - with one a littlefs that will not mount is damage, reported and left as it
-///   is until [`remove_store`](Self::remove_store)
+/// - with one a littlefs that will not mount is reported and left as it is
+///   until [`remove_store`](Self::remove_store)
 ///
 /// A blob is a file at its path under `blobs`, each byte littlefs cannot name
-/// percent encoded. It is written beside them, then renamed into place.
+/// percent encoded. It is written beside them, then renamed into place. A
+/// folder is only the blobs in it, and what a cut write leaves, a staged blob
+/// or a folder with none, goes at the next mount.
 pub struct FlashBlobs<Flash: 'static + NorFlash, const BLOCKS: usize> {
 	/// Where the partition starts in the flash.
 	offset: u32,
@@ -50,8 +57,8 @@ enum State<Flash: 'static + NorFlash, const BLOCKS: usize> {
 	/// Nothing is stored, the next write formats.
 	Absent(Disk<Flash, BLOCKS>),
 	Mounted(Mount<Flash, BLOCKS>),
-	/// A header over a littlefs that will not mount.
-	Damaged(Disk<Flash, BLOCKS>, FlashStoreError),
+	/// A store that cannot be used, and why: every use of it answers that.
+	Refused(Disk<Flash, BLOCKS>, FlashStoreError),
 	/// Between two of the above.
 	Moving,
 }
@@ -83,8 +90,9 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> FlashBlobs<Flash, BLOCKS> {
 	///
 	/// ## Errors
 	///
-	/// Errors when the partition is another length than this is built for. A
-	/// damaged store opens, and each use of it errors.
+	/// Errors when the partition is another length than this is built for, or
+	/// starts inside a sector. A store that cannot be used opens, and each use
+	/// of it errors.
 	pub fn open(flash: Flash, offset: u32, len: u32) -> FlashStoreResult<Self> {
 		if len as usize != Self::LEN || offset as usize % SECTOR != 0 {
 			return Err(FlashStoreError::Partition {
@@ -97,14 +105,14 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> FlashBlobs<Flash, BLOCKS> {
 		let state = match disk.header()? {
 			Header::Missing => State::Absent(disk),
 			Header::Unknown(version) => {
-				State::Damaged(disk, FlashStoreError::Version(version))
+				State::Refused(disk, FlashStoreError::Format(version))
 			}
 			Header::Current => State::mount(disk),
 		};
 		Ok(Self { offset, state })
 	}
 
-	/// Whether the store was made, damaged or not.
+	/// Whether the store was made, usable or not.
 	pub fn store_exists(&self) -> bool {
 		!matches!(self.state, State::Absent(_))
 	}
@@ -114,12 +122,12 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> FlashBlobs<Flash, BLOCKS> {
 		self.mount_or_format().map(|_| ())
 	}
 
-	/// Remove the store and every blob in it, a damaged one too: the one way
-	/// back from damage.
+	/// Remove the store and every blob in it, one that cannot be used too: the
+	/// one way back from damage.
 	pub fn remove_store(&mut self) -> FlashStoreResult {
 		let mut disk = match core::mem::replace(&mut self.state, State::Moving)
 		{
-			State::Absent(disk) | State::Damaged(disk, _) => disk,
+			State::Absent(disk) | State::Refused(disk, _) => disk,
 			State::Mounted(mount) => mount.into_disk(),
 			State::Moving => return Err(FlashStoreError::Flash),
 		};
@@ -127,7 +135,7 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> FlashBlobs<Flash, BLOCKS> {
 		let erased = disk.erase_header();
 		self.state = match erased {
 			Ok(()) => State::Absent(disk),
-			Err(_) => State::Damaged(disk, FlashStoreError::Flash),
+			Err(_) => State::Refused(disk, FlashStoreError::Flash),
 		};
 		erased
 	}
@@ -271,7 +279,7 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> FlashBlobs<Flash, BLOCKS> {
 		let mut blobs = found
 			.into_iter()
 			.map(|(path, size)| FlashBlob {
-				path: decode(&path[root..]),
+				path: percent_ext::decode(&path[root..], false).into(),
 				size,
 			})
 			.collect::<Vec<_>>();
@@ -287,13 +295,10 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> FlashBlobs<Flash, BLOCKS> {
 		let mut folder = FlashFolder::default();
 		for entry in mount.entries(target.as_str())? {
 			match entry.size {
-				Some(_) => folder.files.push(decode(&entry.name)),
-				// a cut write or remove can leave a folder with nothing in it
-				None if mount.holds_blob(&entry.path)? => {
-					folder.folders.push(decode(&entry.name));
-				}
-				None => {}
+				Some(_) => &mut folder.files,
+				None => &mut folder.folders,
 			}
+			.push(percent_ext::decode(&entry.name, false).into());
 		}
 		folder.folders.sort();
 		folder.files.sort();
@@ -312,7 +317,7 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> FlashBlobs<Flash, BLOCKS> {
 		match &mut self.state {
 			State::Absent(_) => Ok(None),
 			State::Mounted(mount) => Ok(Some((mount, target))),
-			State::Damaged(_, error) => Err(error.clone()),
+			State::Refused(_, error) => Err(error.clone()),
 			State::Moving => Err(FlashStoreError::Flash),
 		}
 	}
@@ -337,7 +342,7 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> FlashBlobs<Flash, BLOCKS> {
 		}
 		match &mut self.state {
 			State::Mounted(mount) => Ok(mount),
-			State::Damaged(_, error) => Err(error.clone()),
+			State::Refused(_, error) => Err(error.clone()),
 			_ => Err(FlashStoreError::Flash),
 		}
 	}
@@ -347,7 +352,7 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> FlashBlobs<Flash, BLOCKS> {
 
 	/// The littlefs path of the blob at `path`.
 	fn file_path(path: &str) -> FlashStoreResult<PathBuf> {
-		let file = format!("{}/{}", ROOT, encode(path));
+		let file = format!("{ROOT}/{}", percent_ext::encode(path, NAMED));
 		PathBuf::try_from(file.as_str()).map_err(|_| {
 			FlashStoreError::PathTooLong {
 				path: path.to_string(),
@@ -361,8 +366,8 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> FlashBlobs<Flash, BLOCKS> {
 /// Whether a partition's store was ever made: `beetblob`, a version, then that
 /// version's complement.
 ///
-/// An erase cut short only sets bits, so one is left as it was or no header at
-/// all: a set bit in either half breaks the complement.
+/// An erase or a write cut short can leave any bytes, which are no header
+/// unless twelve in a row are a header's.
 enum Header {
 	/// No store was made, or its first format was cut short.
 	Missing,
@@ -409,18 +414,25 @@ struct Disk<Flash, const BLOCKS: usize> {
 }
 
 impl<Flash: 'static + NorFlash, const BLOCKS: usize> Disk<Flash, BLOCKS> {
+	/// Say why the flash refused, which littlefs's one code for it cannot.
+	fn refused(refusal: Flash::Error) -> Error {
+		error!("flash store: the flash refused: {refusal:?}");
+		Error::IO
+	}
+
 	fn header(&mut self) -> FlashStoreResult<Header> {
 		let mut bytes = [0; Header::LEN];
 		self.flash
 			.read(self.offset, &mut bytes)
-			.map_err(|_| FlashStoreError::Flash)?;
+			.map_err(Self::refused)?;
 		Ok(Header::decode(&bytes))
 	}
 
 	fn erase_header(&mut self) -> FlashStoreResult {
 		self.flash
 			.erase(self.offset, self.offset + SECTOR as u32)
-			.map_err(|_| FlashStoreError::Flash)
+			.map_err(Self::refused)?;
+		Ok(())
 	}
 
 	/// An empty littlefs, then the header saying it is one.
@@ -429,7 +441,8 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> Disk<Flash, BLOCKS> {
 		Filesystem::format(self)?;
 		self.flash
 			.write(self.offset, &Header::encode())
-			.map_err(|_| FlashStoreError::Flash)
+			.map_err(Self::refused)?;
+		Ok(())
 	}
 
 	fn address(&self, offset: usize) -> u32 {
@@ -455,7 +468,7 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> littlefs2::driver::Storage
 	) -> littlefs2::io::Result<usize> {
 		self.flash
 			.read(self.address(offset), bytes)
-			.map_err(|_| Error::IO)?;
+			.map_err(Self::refused)?;
 		Ok(bytes.len())
 	}
 
@@ -466,7 +479,7 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> littlefs2::driver::Storage
 	) -> littlefs2::io::Result<usize> {
 		self.flash
 			.write(self.address(offset), bytes)
-			.map_err(|_| Error::IO)?;
+			.map_err(Self::refused)?;
 		Ok(bytes.len())
 	}
 
@@ -478,7 +491,7 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> littlefs2::driver::Storage
 		let from = self.address(offset);
 		self.flash
 			.erase(from, from + len as u32)
-			.map_err(|_| Error::IO)?;
+			.map_err(Self::refused)?;
 		Ok(len)
 	}
 }
@@ -514,18 +527,23 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> State<Flash, BLOCKS> {
 					buffers,
 					disk,
 				};
-				// what a cut write left
+				// what a cut write or remove left, which stays where this fails
 				path(STAGED)
 					.and_then(|staged| mount.fs().remove(&staged))
 					.ok();
+				if let Ok(true) = mount.prune_beneath(ROOT) {
+					path(ROOT)
+						.and_then(|root| mount.fs().remove_dir(&root))
+						.ok();
+				}
 				Self::Mounted(mount)
 			}
 			Err(error) => {
 				// SAFETY: the failed mount kept neither
 				drop(unsafe { Box::from_raw(buffers) });
-				Self::Damaged(
+				Self::Refused(
 					*unsafe { Box::from_raw(disk) },
-					FlashStoreError::Damaged(error.code()),
+					FlashStoreError::unmounted(error),
 				)
 			}
 		}
@@ -579,30 +597,17 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> Mount<Flash, BLOCKS> {
 		if let Some((folder, _)) = target.as_str().rsplit_once('/') {
 			self.fs().create_dir_all(&path(folder)?)?;
 		}
-		match self.fs().rename(staged, target) {
-			// a folder a cut write or remove left empty is no blob's
-			Err(Error::PATH_IS_DIR | Error::DIR_NOT_EMPTY)
-				if !self.holds_blob(target.as_str())? =>
-			{
-				self.fs().remove_dir_all(target)?;
-				self.fs().rename(staged, target)
-			}
-			placed => placed,
-		}
+		self.fs().rename(staged, target)
 	}
 
 	/// Remove each folder above `target` with nothing in it, up to the root.
 	fn prune(&self, target: &PathBuf) {
 		let mut target = target.as_str();
 		while let Some((folder, _)) = target.rsplit_once('/') {
-			// littlefs refuses a folder with anything in it, but removes a file
-			// asked for as one: a refused `a/b` must leave the blob `a`
-			let removed = path(folder).and_then(|path| {
-				match self.fs().metadata(&path)?.is_dir() {
-					true => self.fs().remove_dir(&path),
-					false => Err(Error::PATH_NOT_DIR),
-				}
-			});
+			// refused for one with anything in it, and for a blob, ie the `a`
+			// of a refused `a/b`
+			let removed =
+				path(folder).and_then(|path| self.fs().remove_dir(&path));
 			if removed.is_err() {
 				return;
 			}
@@ -652,14 +657,18 @@ impl<Flash: 'static + NorFlash, const BLOCKS: usize> Mount<Flash, BLOCKS> {
 		Ok(())
 	}
 
-	/// Whether any file is beneath `folder`.
-	fn holds_blob(&self, folder: &str) -> littlefs2::io::Result<bool> {
+	/// Remove each folder beneath `folder` with no file in it, answering
+	/// whether `folder` is left empty.
+	fn prune_beneath(&self, folder: &str) -> littlefs2::io::Result<bool> {
+		let mut empty = true;
 		for entry in self.entries(folder)? {
-			if entry.size.is_some() || self.holds_blob(&entry.path)? {
-				return Ok(true);
+			if entry.size.is_none() && self.prune_beneath(&entry.path)? {
+				self.fs().remove_dir(&path(&entry.path)?)?;
+			} else {
+				empty = false;
 			}
 		}
-		Ok(false)
+		Ok(empty)
 	}
 }
 
@@ -747,48 +756,13 @@ fn path(encoded: &str) -> littlefs2::io::Result<PathBuf> {
 	PathBuf::try_from(encoded).map_err(|_| Error::FILENAME_TOO_LONG)
 }
 
-/// `path` in the ASCII littlefs2 takes: `%` and every byte outside printable
-/// ASCII as `%XX`.
-fn encode(path: &str) -> String {
-	let mut encoded = String::with_capacity(path.len());
-	for byte in path.bytes() {
-		match byte {
-			b'%' | 0..=0x1f | 0x7f.. => encoded += &format!("%{byte:02X}"),
-			byte => encoded.push(byte as char),
-		}
-	}
-	encoded
-}
-
-/// The path [`encode`] was given.
-fn decode(encoded: &str) -> String {
-	let mut bytes = Vec::with_capacity(encoded.len());
-	let mut rest = encoded.as_bytes();
-	while let [first, tail @ ..] = rest {
-		let escaped = (*first == b'%')
-			.then(|| core::str::from_utf8(tail.get(..2)?).ok())
-			.flatten()
-			.and_then(|digits| u8::from_str_radix(digits, 16).ok());
-		match escaped {
-			Some(byte) => {
-				bytes.push(byte);
-				rest = &tail[2..];
-			}
-			None => {
-				bytes.push(*first);
-				rest = tail;
-			}
-		}
-	}
-	String::from_utf8_lossy(&bytes).into_owned()
-}
-
 // the power is cut at every write, over a flash held in memory: a host's work
 #[cfg(all(test, not(feature = "device")))]
 mod test {
 	use super::super::sim::SimFlash;
 	use super::*;
 	use alloc::collections::BTreeMap;
+	use alloc::collections::BTreeSet;
 	use beet::prelude::*;
 
 	/// 63 sectors under a header's.
@@ -813,6 +787,43 @@ mod test {
 	fn body(seed: usize, len: usize) -> Vec<u8> {
 		(0..len)
 			.map(|index| ((index * 31 + seed * 97) ^ (index >> 8)) as u8)
+			.collect()
+	}
+
+	impl Blobs {
+		/// Every folder of blobs on flash, those `list` cannot show too.
+		fn folders(&mut self) -> BTreeSet<String> {
+			fn walk(
+				mount: &Mount<SimFlash, 63>,
+				folder: &str,
+				found: &mut BTreeSet<String>,
+			) {
+				for entry in mount.entries(folder).unwrap() {
+					if entry.size.is_none() {
+						walk(mount, &entry.path, found);
+						found.insert(entry.path);
+					}
+				}
+			}
+			let mut found = BTreeSet::new();
+			if let State::Mounted(mount) = &self.state {
+				walk(mount, ROOT, &mut found);
+			}
+			found
+		}
+	}
+
+	/// The folders holding `model`'s blobs, as they are on flash.
+	fn folders_of(model: &Model) -> BTreeSet<String> {
+		model
+			.keys()
+			.flat_map(|path| {
+				let file = format!("{ROOT}/{path}");
+				file.match_indices('/')
+					.skip(1)
+					.map(|(end, _)| file[..end].to_string())
+					.collect::<Vec<_>>()
+			})
 			.collect()
 	}
 
@@ -923,6 +934,7 @@ mod test {
 					"step {index} cut {cut} left neither the old store nor \
 					 the new"
 				);
+				blobs.folders().xpect_eq(folders_of(&found));
 				put(&mut blobs, "after/cut", b"still writes").unwrap();
 				blobs
 					.get("after/cut")
@@ -978,6 +990,44 @@ mod test {
 		flash.image().iter().all(|byte| *byte == 0xff).xpect_true();
 	}
 
+	/// A flash refusing a read is no damage, whose message says to remove the
+	/// store and so every blob in it.
+	#[beet::test]
+	fn a_refused_mount_is_not_damage() {
+		let flash = flash();
+		put(&mut open(&flash).unwrap(), "a", b"kept").unwrap();
+		// the header is read, and nothing after it
+		flash.refuse_reads_after(1);
+		open(&flash)
+			.unwrap()
+			.get("a")
+			.unwrap_err()
+			.xpect_eq(FlashStoreError::Flash);
+	}
+
+	/// A folder holding one blob at the longest path, whose `..` is longer
+	/// than littlefs2 can name.
+	#[beet::test]
+	fn lists_the_longest_folder() {
+		let flash = flash();
+		let mut blobs = open(&flash).unwrap();
+		let folder = "a".repeat(247);
+		let path = format!("{folder}/b");
+		put(&mut blobs, &path, b"fits").unwrap();
+		drop(blobs);
+		let mut blobs = open(&flash).unwrap();
+		blobs.list("").unwrap()[0]
+			.path
+			.clone()
+			.xpect_eq(path.clone());
+		blobs
+			.list_folder(&folder)
+			.unwrap()
+			.files
+			.xpect_eq(vec!["b".to_string()]);
+		blobs.remove(&path).unwrap().xpect_true();
+	}
+
 	/// A header says a store was made, so one that will not mount is damage,
 	/// never a store to format.
 	#[beet::test]
@@ -991,7 +1041,7 @@ mod test {
 		let mut blobs = open(&flash).unwrap();
 		blobs.store_exists().xpect_true();
 		let refused = put(&mut blobs, "a", b"new").unwrap_err();
-		matches!(refused, FlashStoreError::Damaged(_)).xpect_true();
+		refused.clone().xpect_eq(FlashStoreError::Damaged);
 		blobs.get("a").unwrap_err().xpect_eq(refused);
 		(flash.image() == image).xpect_true();
 		// asked for, it starts again
@@ -1013,7 +1063,7 @@ mod test {
 		blobs
 			.get("a")
 			.unwrap_err()
-			.xpect_eq(FlashStoreError::Version(2));
+			.xpect_eq(FlashStoreError::Format(2));
 	}
 
 	#[beet::test]

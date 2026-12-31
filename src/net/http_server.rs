@@ -39,6 +39,7 @@ use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
 use embassy_time::Duration;
+use embassy_time::with_timeout;
 use embedded_io_async::Write as _;
 
 /// Accepted requests handed from a [`server_loop`] to the ECS, each carrying the
@@ -78,22 +79,32 @@ impl Drop for StopOnDrop {
 /// beet's server backend hook (see [`HttpServer::set_backend`]): run on the async
 /// layer with an [`AsyncEntity`], mirroring `HttpServer::start_mini`.
 ///
-/// Reads the port off the [`HttpServer`] component, then spawns the accept
-/// loop on the [`Stack`] published by [`start_wifi`](super::start_wifi)
-/// (plus the mDNS responder when the entity carries an [`MdnsAdvertiser`]).
-/// The future then holds the server open until `shutdown` resolves; ending it
-/// stops the embassy task, closing the listening socket and the responder.
+/// Reads the port off the [`HttpServer`] component and the [`ServerLimits`]
+/// beside it, then spawns the accept loop on the [`Stack`] published by
+/// [`start_wifi`](super::start_wifi) (plus the mDNS responder when the entity
+/// carries an [`MdnsAdvertiser`]). The future then holds the server open until
+/// `shutdown` resolves; ending it stops the embassy task, closing the listening
+/// socket and the responder.
 fn start_esp_server(
 	entity: AsyncEntity,
 	shutdown: OnceValueRx<()>,
 ) -> LocalBoxedFuture<'static, Result> {
 	Box::pin(async move {
 		let id = entity.id();
-		let port = entity
-			.get::<HttpServer, u16>(|server| {
-				server.port.unwrap_or(DEFAULT_HTTP_PORT)
+		// the limits are absent where a scene removed them, though a server
+		// requires them
+		let (port, limits) = entity
+			.with(|entity: EntityWorldMut| {
+				let port = entity.get::<HttpServer>()?.port;
+				let limits = entity.get::<ServerLimits>().copied();
+				(
+					port.unwrap_or(DEFAULT_HTTP_PORT),
+					limits.unwrap_or_default(),
+				)
+					.xsome()
 			})
-			.await?;
+			.await?
+			.ok_or_else(|| bevyhow!("entity {id} has no `HttpServer`"))?;
 
 		// If the server entity also carries an `MdnsAdvertiser`, grab its hostname
 		// so the accept-loop spawn can also start the mDNS responder advertising
@@ -128,13 +139,13 @@ fn start_esp_server(
 					#[cfg(feature = "mdns")]
 					if let Some(hostname) = mdns_hostname {
 						embassy_futures::join::join(
-							server_loop(stack, port, id),
+							server_loop(stack, port, id, limits),
 							super::mdns::mdns_task(stack, hostname),
 						)
 						.await;
 						return;
 					}
-					server_loop(stack, port, id).await
+					server_loop(stack, port, id, limits).await
 				};
 				spawn_driver(spawner, async move {
 					select(serve, stop.wait()).await;
@@ -157,11 +168,18 @@ fn start_esp_server(
 ///
 /// Together they hold 24 KB of heap, buffers included, where the M5CoreS3 had
 /// 2 MB free at its tightest, loading a scene over Wi-Fi as they answered.
+/// Each also holds the body it is reading, so at worst this times
+/// [`max_body_bytes`](ServerLimits::max_body_bytes) beside that.
 const LISTENERS: usize = 6;
 
 /// Serve `port` for as long as it is polled, its [`LISTENERS`] each reading a
 /// request of their own and answering in turn.
-async fn server_loop(stack: Stack<'static>, port: u16, entity: Entity) {
+async fn server_loop(
+	stack: Stack<'static>,
+	port: u16,
+	entity: Entity,
+	limits: ServerLimits,
+) {
 	stack.wait_config_up().await;
 	if let Some(cfg) = stack.config_v4() {
 		info!("HTTP server: http://{}:{}", cfg.address.address(), port);
@@ -170,81 +188,79 @@ async fn server_loop(stack: Stack<'static>, port: u16, entity: Entity) {
 	// each is boxed as it is made: they hold their buffers, and all of them
 	// together would overrun the stack they are made on
 	embassy_futures::join::join_array(core::array::from_fn::<_, LISTENERS, _>(
-		|_| Box::pin(accept_loop(stack, port, entity, &turn)),
+		|_| {
+			Box::pin(async {
+				loop {
+					serve_one(stack, port, entity, &limits, &turn).await;
+				}
+			})
+		},
 	))
 	.await;
 }
 
-/// Accept connections forever on one socket; parse each into a beet
-/// [`Request`], hand it to the ECS for a [`Response`] via [`SERVER_BRIDGE`], and
-/// serialize the reply back to the socket. The `turn` is held while the world
-/// answers, so requests never interleave there, and never while a client is
-/// waited on.
-async fn accept_loop(
+/// Accept one connection, answer the request it sends and close it.
+async fn serve_one(
 	stack: Stack<'static>,
 	port: u16,
 	entity: Entity,
+	limits: &ServerLimits,
 	turn: &Mutex<NoopRawMutex, ()>,
 ) {
-	loop {
-		let mut rx = [0u8; 1536];
-		let mut tx = [0u8; 1536];
-		let mut socket = TcpSocket::new(stack, &mut rx, &mut tx);
-		socket.set_timeout(Some(Duration::from_secs(10)));
+	let mut rx = [0u8; 1536];
+	let mut tx = [0u8; 1536];
+	let mut socket = TcpSocket::new(stack, &mut rx, &mut tx);
+	socket.set_timeout(Some(Duration::from_secs(10)));
 
-		if let Err(e) = socket.accept(port).await {
-			warn!("accept failed: {:?}", e);
-			continue;
-		}
-
-		let raw = match read_http(&mut socket).await {
-			Ok(raw) => raw,
-			Err(refusal) => {
-				warn!("refused a request: {:?}", refusal);
-				refuse(&mut socket, refusal.status()).await;
-				continue;
-			}
-		};
-		let request = match http_ext::parse_http_request(&raw) {
-			Ok(request) => request,
-			Err(e) => {
-				warn!("malformed request: {:?}", e);
-				refuse(&mut socket, "400 Bad Request").await;
-				continue;
-			}
-		};
-		// the request holds the body now
-		drop(raw);
-
-		let answered = {
-			let _turn = turn.lock().await;
-			SERVER_BRIDGE.call((entity, request)).await
-		};
-		let response = match answered {
-			Ok(response) => response,
-			Err(_) => {
-				warn!("server queue full; dropping request on :{}", port);
-				refuse(&mut socket, "503 Service Unavailable").await;
-				continue;
-			}
-		};
-
-		let bytes = match http_ext::serialize_http_response(response).await {
-			Ok(bytes) => bytes,
-			Err(e) => {
-				warn!("serialize failed: {:?}", e);
-				socket.close();
-				continue;
-			}
-		};
-		if let Err(e) = socket.write_all(&bytes).await {
-			warn!("write failed: {:?}", e);
-		}
-		if let Err(e) = socket.flush().await {
-			warn!("flush failed: {:?}", e);
-		}
-		socket.close();
+	if let Err(err) = socket.accept(port).await {
+		warn!("accept failed: {:?}", err);
+		return;
 	}
+	let answered = match read_request(&mut socket, limits.max_body_bytes).await
+	{
+		Ok(request) => dispatch(entity, request, limits, turn).await,
+		Err(refusal) => Err(refusal),
+	};
+	let response = answered.unwrap_or_else(|refusal| {
+		warn!("refused a request: {}", refusal);
+		refusal.into()
+	});
+	match http_ext::serialize_http_response(response).await {
+		Ok(bytes) => {
+			if let Err(err) = socket.write_all(&bytes).await {
+				warn!("write failed: {:?}", err);
+			}
+			if let Err(err) = socket.flush().await {
+				warn!("flush failed: {:?}", err);
+			}
+		}
+		Err(err) => warn!("serialize failed: {:?}", err),
+	}
+	socket.close();
+}
+
+/// Hand `request` to the ECS for its [`Response`], via [`SERVER_BRIDGE`]. The
+/// `turn` is held while the world answers, so requests never interleave there
+/// whatever [`max_in_flight`](ServerLimits::max_in_flight) allows, and never
+/// while a client is waited on.
+///
+/// ## Errors
+///
+/// Errors where the turn does not come within the
+/// [`dispatch_timeout`](ServerLimits::dispatch_timeout), ie a route awaiting an
+/// answer of its own server.
+async fn dispatch(
+	entity: Entity,
+	request: Request,
+	limits: &ServerLimits,
+	turn: &Mutex<NoopRawMutex, ()>,
+) -> Result<Response, HttpError> {
+	let patience =
+		Duration::from_millis(limits.dispatch_timeout.as_millis() as u64);
+	let _turn = with_timeout(patience, turn.lock())
+		.await
+		.map_err(|_| HttpError::from_status(StatusCode::SERVICE_UNAVAILABLE))?;
+	SERVER_BRIDGE.call_waiting((entity, request)).await.xok()
 }
 
 /// Drain queued requests from [`SERVER_BRIDGE`] and dispatch each through its
@@ -271,74 +287,67 @@ fn drain_server_requests(commands: AsyncCommands) {
 
 /// The most a request's line and headers may take, in bytes.
 const MAX_HEAD: usize = 8 * 1024;
-/// The most a request's body may take, in bytes: it is held whole while it is
-/// answered, in the PSRAM every other allocation shares, where the default of
-/// [`ServerLimits`] is all of it.
-const MAX_BODY: usize = 256 * 1024;
 
-/// Why a request was not read whole, so is answered here and never dispatched.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReadRefusal {
-	/// The line and headers pass [`MAX_HEAD`].
-	LongHead,
-	/// The body passes [`MAX_BODY`], as its `Content-Length` says.
-	LongBody,
-	/// The client stopped sending before the end its headers name.
-	CutShort,
-}
-
-impl ReadRefusal {
-	fn status(self) -> &'static str {
-		match self {
-			Self::LongHead => "431 Request Header Fields Too Large",
-			Self::LongBody => "413 Content Too Large",
-			Self::CutShort => "400 Bad Request",
-		}
-	}
-}
-
-/// Answer `status` with no body.
-async fn refuse(socket: &mut TcpSocket<'_>, status: &str) {
-	let response = format!(
-		"HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
-	);
-	let _ = socket.write_all(response.as_bytes()).await;
-	let _ = socket.flush().await;
-	socket.close();
-}
-
-/// Read one HTTP message whole: its headers, then the body their
-/// `Content-Length` names. A part of one is never returned, as a route would
-/// take it for the whole.
-async fn read_http(
+/// Read one request whole: its head, then the body that declares, which is at
+/// most `max_body` bytes as it is held whole while it is answered. A part of
+/// one is never returned, as a route would take it for the whole.
+///
+/// ## Errors
+///
+/// Errors with what to answer instead of dispatching it.
+async fn read_request(
 	socket: &mut impl embedded_io_async::Read,
-) -> Result<Vec<u8>, ReadRefusal> {
-	let mut buf = Vec::new();
-	let mut chunk = [0u8; 512];
-	let mut end = None;
-	while end.is_none_or(|end| buf.len() < end) {
-		match socket.read(&mut chunk).await {
-			Ok(0) => return Err(ReadRefusal::CutShort),
-			Ok(len) => buf.extend_from_slice(&chunk[..len]),
-			Err(err) => {
-				warn!("read failed: {:?}", err);
-				return Err(ReadRefusal::CutShort);
-			}
+	max_body: usize,
+) -> Result<Request, HttpError> {
+	let malformed = |err: BevyError| HttpError::bad_request(err.to_string());
+	// 1. the head, and whatever of the body came with it
+	let mut head = Vec::new();
+	let body_start = loop {
+		head.extend(read_some(socket).await?);
+		if let Some(body_start) = http_ext::find_header_end(&head) {
+			break body_start;
 		}
-		if end.is_none() {
-			if let Some(head) = http_ext::find_header_end(&buf) {
-				let body = http_ext::parse_content_length(&buf[..head]);
-				if body > MAX_BODY {
-					return Err(ReadRefusal::LongBody);
-				}
-				end = Some(head + body);
-				buf.reserve((head + body).saturating_sub(buf.len()));
-			} else if buf.len() > MAX_HEAD {
-				return Err(ReadRefusal::LongHead);
-			}
+		if head.len() > MAX_HEAD {
+			return Err(HttpError::from_status(
+				StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
+			));
 		}
+	};
+	let mut arrived = head.split_off(body_start);
+	let request = http_ext::parse_http_request(&head).map_err(malformed)?;
+
+	// 2. the body, refused before it is read where its length says to
+	let mut framing = BodyFraming::parse(&head).map_err(malformed)?;
+	let mut body = Vec::new();
+	loop {
+		body.extend(framing.decode(arrived).map_err(malformed)?);
+		let expected = framing.remaining().unwrap_or(0);
+		if body.len() as u64 + expected > max_body as u64 {
+			return Err(HttpError::new(
+				StatusCode::CONTENT_TOO_LARGE,
+				format!("a body here is at most {max_body} bytes"),
+			));
+		}
+		if framing.is_done() {
+			break;
+		}
+		body.reserve(expected as usize);
+		arrived = read_some(socket).await?;
 	}
-	Ok(buf)
+	Ok(request.with_body(body))
+}
+
+/// The next bytes of a request, an error where the client stops before its end.
+async fn read_some(
+	socket: &mut impl embedded_io_async::Read,
+) -> Result<Vec<u8>, HttpError> {
+	let mut chunk = [0u8; 512];
+	match socket.read(&mut chunk).await {
+		Ok(0) => {}
+		Ok(len) => return Ok(chunk[..len].to_vec()),
+		Err(err) => warn!("read failed: {:?}", err),
+	}
+	Err(HttpError::bad_request("the request stopped before its end"))
 }
 
 #[cfg(test)]
@@ -445,16 +454,18 @@ mod test {
 				.write_all(b"GET / HTTP/1.1\r\ncontent-length: 0\r\n\r\n")
 				.await
 				.map_err(|err| format!("{err:?}"))?;
-			read_http(socket)
-				.await
-				.map(|raw| {
-					String::from_utf8_lossy(&raw)
-						.lines()
-						.next()
-						.unwrap_or_default()
-						.to_string()
-				})
-				.map_err(|err| format!("{err:?}"))
+			let mut answer = Vec::new();
+			while http_ext::find_header_end(&answer).is_none() {
+				answer.extend(
+					read_some(socket).await.map_err(|err| err.to_string())?,
+				);
+			}
+			String::from_utf8_lossy(&answer)
+				.lines()
+				.next()
+				.unwrap_or_default()
+				.to_string()
+				.xok()
 		}
 	}
 
@@ -469,6 +480,7 @@ mod test {
 
 	const ADDRESS: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 1);
 	const PORT: u16 = 8337;
+	const MAX_BODY: usize = 64 * 1024;
 	/// How many clients ask one after another.
 	const IN_A_ROW: usize = LISTENERS * 2;
 	/// Long enough for every listener to be listening.
@@ -521,7 +533,12 @@ mod test {
 			};
 			let served = embassy_futures::join::join3(
 				runner.run(),
-				server_loop(stack, PORT, Entity::PLACEHOLDER),
+				server_loop(
+					stack,
+					PORT,
+					Entity::PLACEHOLDER,
+					ServerLimits::default(),
+				),
 				world_side,
 			);
 			let held =
@@ -584,38 +601,73 @@ mod test {
 		answers.overlapped.xpect_false();
 	}
 
-	/// A request whose headers name `named` bytes of body, holding `sent`.
-	fn request(named: usize, sent: usize) -> Vec<u8> {
+	async fn read(raw: &[u8]) -> Result<Vec<u8>, StatusCode> {
+		let mut socket = raw;
+		let request = read_request(&mut socket, MAX_BODY)
+			.await
+			.map_err(|err| err.status_code)?;
+		Ok(request.body.into_bytes().await.unwrap().to_vec())
+	}
+
+	/// A `PUT` declaring `framing`, then `sent`.
+	fn request(framing: &str, sent: &[u8]) -> Vec<u8> {
 		let mut raw =
-			format!("PUT /blob HTTP/1.1\r\ncontent-length: {named}\r\n\r\n")
-				.into_bytes();
-		raw.resize(raw.len() + sent, 7);
+			format!("PUT /blob HTTP/1.1\r\n{framing}\r\n\r\n").into_bytes();
+		raw.extend_from_slice(sent);
 		raw
 	}
 
-	async fn read(raw: &[u8]) -> Result<Vec<u8>, ReadRefusal> {
-		let mut socket = raw;
-		read_http(&mut socket).await
+	/// `body` in chunks of `size`.
+	fn chunked(body: &[u8], size: usize) -> Vec<u8> {
+		let mut sent = Vec::new();
+		for chunk in body.chunks(size) {
+			sent.extend(format!("{:x}\r\n", chunk.len()).into_bytes());
+			sent.extend_from_slice(chunk);
+			sent.extend_from_slice(b"\r\n");
+		}
+		sent.extend_from_slice(b"0\r\n\r\n");
+		request("transfer-encoding: chunked", &sent)
 	}
 
 	#[beet::test]
 	async fn reads_a_body_whole() {
-		for len in [0, 9, 64 * 1024, MAX_BODY] {
-			let raw = request(len, len);
-			(read(&raw).await == Ok(raw)).xpect_true();
+		for len in [0, 9, 3000, MAX_BODY] {
+			let body = (0..len).map(|index| index as u8).collect::<Vec<_>>();
+			let sized = request(&format!("content-length: {len}"), &body);
+			(read(&sized).await == Ok(body.clone())).xpect_true();
+			(read(&chunked(&body, 700)).await == Ok(body)).xpect_true();
 		}
 	}
 
 	#[beet::test]
 	async fn refuses_what_it_cannot_read_whole() {
-		read(&request(9, 8))
-			.await
-			.xpect_eq(Err(ReadRefusal::CutShort));
-		read(&request(MAX_BODY + 1, 0))
-			.await
-			.xpect_eq(Err(ReadRefusal::LongBody));
-		read(&[b'a'; MAX_HEAD + 512])
-			.await
-			.xpect_eq(Err(ReadRefusal::LongHead));
+		let mut cut_short = chunked(&[7; 900], 700);
+		cut_short.truncate(cut_short.len() - 8);
+		for (raw, status) in [
+			(
+				request("content-length: 9", &[7; 8]),
+				StatusCode::BAD_REQUEST,
+			),
+			(cut_short, StatusCode::BAD_REQUEST),
+			// an end that cannot be told is no empty body
+			(
+				request("content-length: many", b"body"),
+				StatusCode::BAD_REQUEST,
+			),
+			(
+				request(&format!("content-length: {}", MAX_BODY + 1), b""),
+				StatusCode::CONTENT_TOO_LARGE,
+			),
+			(
+				chunked(&vec![7; MAX_BODY + 1], 700),
+				StatusCode::CONTENT_TOO_LARGE,
+			),
+			(
+				vec![b'a'; MAX_HEAD + 512],
+				StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
+			),
+		] {
+			read(&raw).await.xpect_eq(Err(status));
+		}
 	}
 }

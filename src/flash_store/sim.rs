@@ -1,5 +1,6 @@
 //! [`SimFlash`], a NOR flash in memory whose power can be cut at any write or
-//! erase, which leaves that one half done.
+//! erase, which leaves anything at all where it was at work, as
+//! [`NorFlash`] promises no more.
 use super::engine::SECTOR;
 use alloc::rc::Rc;
 use alloc::vec;
@@ -21,6 +22,8 @@ struct Inner {
 	/// The writes and erases left before the power goes.
 	budget: Option<u64>,
 	dead: bool,
+	/// The reads left before each is refused.
+	reads: Option<u64>,
 	/// Writes asking a cleared bit to be set, which a real flash cannot.
 	illegal: usize,
 	seed: u64,
@@ -43,6 +46,7 @@ impl SimFlash {
 		Self(Rc::new(RefCell::new(Inner {
 			data,
 			budget: None,
+			reads: None,
 			dead: false,
 			illegal: 0,
 			seed: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1,
@@ -55,6 +59,11 @@ impl SimFlash {
 	/// Cut the power during the write or erase after `count` more.
 	pub fn cut_after(&self, count: u64) {
 		self.0.borrow_mut().budget = Some(count);
+	}
+
+	/// Refuse every read after `count` more.
+	pub fn refuse_reads_after(&self, count: u64) {
+		self.0.borrow_mut().reads = Some(count);
 	}
 
 	/// Whether the power went.
@@ -100,10 +109,11 @@ impl ReadNorFlash for SimFlash {
 	const READ_SIZE: usize = 4;
 
 	fn read(&mut self, offset: u32, bytes: &mut [u8]) -> Result<(), PowerCut> {
-		let inner = self.0.borrow();
-		if inner.dead {
+		let mut inner = self.0.borrow_mut();
+		if inner.dead || inner.reads == Some(0) {
 			return Err(PowerCut);
 		}
+		inner.reads = inner.reads.map(|left| left - 1);
 		bytes.copy_from_slice(&inner.data[offset as usize..][..bytes.len()]);
 		Ok(())
 	}
@@ -120,9 +130,9 @@ impl NorFlash for SimFlash {
 			let mut inner = self.0.borrow_mut();
 			let cut = inner.spend()?;
 			for index in start..start + SECTOR {
-				// a cut erase leaves any mix of what was there and erased bits
-				let set = if cut { inner.random() as u8 } else { 0xff };
-				inner.data[index] |= set;
+				// a cut erase promises nothing of what it leaves
+				inner.data[index] =
+					if cut { inner.random() as u8 } else { 0xff };
 			}
 			if cut {
 				return Err(PowerCut);
@@ -135,19 +145,15 @@ impl NorFlash for SimFlash {
 		assert!(offset % 4 == 0 && bytes.len() % 4 == 0, "unaligned write");
 		let mut inner = self.0.borrow_mut();
 		let cut = inner.spend()?;
-		let done = match cut {
-			true => inner.random() as usize % (bytes.len() + 1),
-			false => bytes.len(),
-		};
-		for (index, byte) in bytes.iter().enumerate().take(done + 1) {
+		for (index, byte) in bytes.iter().enumerate() {
 			let old = inner.data[offset as usize + index];
-			// the byte a cut landed on cleared only some of its bits
-			let byte = match index == done {
-				true => byte | inner.random() as u8,
-				false => *byte,
+			inner.illegal += usize::from(!cut && old & byte != *byte);
+			// nor does a cut write of any word it was to write
+			inner.data[offset as usize + index] = if cut {
+				inner.random() as u8
+			} else {
+				old & byte
 			};
-			inner.illegal += usize::from(old & byte != byte && index < done);
-			inner.data[offset as usize + index] = old & byte;
 		}
 		if cut { Err(PowerCut) } else { Ok(()) }
 	}

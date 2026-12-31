@@ -125,11 +125,11 @@ fn bring_up(world: &mut World) {
 	// the embassy half of beet's `time_ext::sleep` (see `install_beet_sleep`).
 	let spawner = *world.non_send::<embassy_executor::Spawner>();
 	spawn_driver(spawner, sleep_driver());
-	// the board's own secrets, read before any plugin's `Startup` needs one
 	// a debug probe's reset leaves the second core running, and a flash write is
 	// refused beside it unless it is parked for as long
 	let mut flash =
 		esp_storage::FlashStorage::new(p.FLASH).multicore_auto_park();
+	// the board's own secrets, read before any plugin's `Startup` needs one
 	crate::esp32_utils::flash_secrets::insert_board_secrets(world, &mut flash);
 	#[cfg(feature = "flash_store")]
 	crate::flash_store::spawn_flash_store(spawner, flash);

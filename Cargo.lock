@@ -622,7 +622,7 @@ checksum = "d86b93f97252c47b41663388e6d155714a9d0c398b99f1005cbc5f978b29f445"
 
 [[package]]
 name = "beet"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_action",
  "beet_av",
@@ -642,7 +642,7 @@ dependencies = [
 
 [[package]]
 name = "beet_action"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-channel",
  "beet_core",
@@ -659,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "beet_async"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "bevy",
  "keyed_concurrent_queue",
@@ -669,7 +669,7 @@ dependencies = [
 
 [[package]]
 name = "beet_av"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_core",
  "concurrent-queue",
@@ -681,7 +681,7 @@ dependencies = [
 
 [[package]]
 name = "beet_browser"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_action",
  "beet_core",
@@ -701,7 +701,7 @@ dependencies = [
 
 [[package]]
 name = "beet_core"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "age",
  "async-channel",
@@ -769,7 +769,7 @@ dependencies = [
 
 [[package]]
 name = "beet_core_macros"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_core_shared",
  "heck",
@@ -782,7 +782,7 @@ dependencies = [
 
 [[package]]
 name = "beet_core_shared"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -798,6 +798,7 @@ dependencies = [
  "base64 0.22.1",
  "beet",
  "beet_esp_macros",
+ "beet_fork_littlefs2",
  "beet_fork_rquickjs-core",
  "bt-hci",
  "cc",
@@ -825,7 +826,6 @@ dependencies = [
  "futures-core",
  "getrandom 0.3.4",
  "linkme",
- "littlefs2",
  "log",
  "md-5",
  "mipidsi",
@@ -852,7 +852,7 @@ dependencies = [
 
 [[package]]
 name = "beet_extra"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_action",
  "beet_core",
@@ -861,6 +861,18 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "beet_fork_littlefs2"
+version = "0.8.1-beet.1"
+dependencies = [
+ "bitflags 2.11.1",
+ "delog",
+ "generic-array",
+ "heapless 0.9.3",
+ "littlefs2-core",
+ "littlefs2-sys",
 ]
 
 [[package]]
@@ -882,7 +894,7 @@ dependencies = [
 
 [[package]]
 name = "beet_net"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-channel",
  "async-io",
@@ -924,7 +936,7 @@ dependencies = [
 
 [[package]]
 name = "beet_router"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-lock",
  "beet_action",
@@ -944,7 +956,7 @@ dependencies = [
 
 [[package]]
 name = "beet_scene"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-channel",
  "beet_core",
@@ -959,7 +971,7 @@ dependencies = [
 
 [[package]]
 name = "beet_spatial"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_action",
  "beet_core",
@@ -969,7 +981,7 @@ dependencies = [
 
 [[package]]
 name = "beet_thread"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "async-channel",
  "async-lock",
@@ -994,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "beet_ui"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "base64 0.22.1",
  "beet_action",
@@ -1027,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "beet_vector"
-version = "0.0.9"
+version = "0.0.9-rc.2"
 dependencies = [
  "beet_action",
  "beet_av",
@@ -5766,20 +5778,6 @@ name = "litrs"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "11d3d7f243d5c5a8b9bb5d6dd2b1602c0cb0b9db1621bafc7ed66e35ff9fe092"
-
-[[package]]
-name = "littlefs2"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "162d215700412b0173e3c8cfde130176fb799beccdd3d8db7cee57be3fb72ada"
-dependencies = [
- "bitflags 2.11.1",
- "delog",
- "generic-array",
- "heapless 0.9.3",
- "littlefs2-core",
- "littlefs2-sys",
-]
 
 [[package]]
 name = "littlefs2-core"

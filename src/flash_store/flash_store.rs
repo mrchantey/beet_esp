@@ -62,7 +62,7 @@ impl FlashStore {
 		read: impl 'static + Send + FnOnce(FlashAnswer) -> Option<T>,
 	) -> SendBoxedFuture<Result<T>> {
 		Box::pin(async move {
-			read(BRIDGE.call_queued(job).await?)
+			read(BRIDGE.call_waiting(job).await?)
 				.ok_or_else(|| bevyhow!("the flash answered another question"))
 		})
 	}

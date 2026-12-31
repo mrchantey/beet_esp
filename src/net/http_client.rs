@@ -104,7 +104,7 @@ pub(crate) async fn client_driver(stack: Stack<'static>) {
 	if let Some(cfg) = stack.config_v4() {
 		info!("Wi-Fi up: {:?}", cfg);
 	}
-	run_worker(&CLIENT_BRIDGE, |job: ClientJob| exchange(stack, job)).await;
+	run_worker(&CLIENT_BRIDGE, async |job| exchange(stack, job).await).await;
 }
 
 /// Resolve the host, open a socket, send the encoded request, and read the whole

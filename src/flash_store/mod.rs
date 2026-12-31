@@ -20,9 +20,6 @@ pub use flash_store::*;
 #[cfg(feature = "device")]
 pub(crate) use flash_worker::spawn_flash_store;
 pub use partition::*;
-// what littlefs's C calls and nothing else on the chip defines
-#[cfg(target_arch = "xtensa")]
-mod libc_stubs;
 #[cfg(all(test, not(feature = "device")))]
 mod sim;
 

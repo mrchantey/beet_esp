@@ -36,6 +36,6 @@ The firmware adds its own leaves and pieces, each reflectable:
 - `src/alvik/routes.rs`: the `{DriveHandler}` and `{LedHandler}` route handlers.
 - `src/scene.rs` and `src/alvik/scenes.rs`: the `<RouteAction>` binder and the `<LedScript>` and `<AlvikScript>` JavaScript leaves.
 - `src/flash_store/`: `<FlashStore/>`, the blob store on the board's own flash.
-- `src/extra/`: one-off pieces, the `{CountVisit}` counter, the `{StoredFiles}` and `{CountBoot}` routes over a store, the `{GreetEcho}` socket greeter and the perceive-act body.
+- `src/extra/`: one-off pieces, the `{CountVisit}` counter, the `{CountBoot}` route over a store, the `{GreetEcho}` socket greeter and the perceive-act body.
 
 The firmware dev loop is `../main.bsx`'s `build`, `flash` and `monitor` routes, each a `<Command>` over `../scripts/board.sh`, `--board` naming the board (`alvik` by default, `m5-stick-s3`, `m5-core-s3` or `devkit`).

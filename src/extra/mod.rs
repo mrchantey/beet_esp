@@ -7,9 +7,9 @@
 // `drive` routes turning the Alvik into the v3 socket body client.
 #[cfg(all(feature = "alvik", feature = "sockets"))]
 pub mod perceive_act_body;
-// A store's blobs over HTTP and a boot counter, for the flash store example.
+// A boot counter, for the flash store example.
 #[cfg(all(feature = "flash_store", feature = "router"))]
-pub mod stored_files;
+pub mod count_boot;
 // The visit counter the net examples serve.
 #[cfg(feature = "router")]
 pub mod visits;
@@ -29,10 +29,10 @@ impl Plugin for ExtraPlugin {
 		app.register_type::<visits::Visits>()
 			.register_type::<visits::CountVisit>();
 		#[cfg(all(feature = "flash_store", feature = "router"))]
-		app.register_type::<stored_files::StoredFiles>()
-			.register_type::<stored_files::CountBoot>();
+		app.register_type::<count_boot::CountBoot>();
 		#[cfg(feature = "sockets")]
 		app.register_type::<greet_echo::GreetEcho>()
+			.register_type::<beet::prelude::sockets::PersistentSocket>()
 			.add_observer(greet_echo::GreetEcho::greet)
 			.add_observer(greet_echo::GreetEcho::log_echo);
 		#[cfg(all(feature = "alvik", feature = "sockets"))]
@@ -42,12 +42,12 @@ impl Plugin for ExtraPlugin {
 
 pub mod prelude {
 	pub use super::ExtraPlugin;
+	#[cfg(all(feature = "flash_store", feature = "router"))]
+	pub use super::count_boot::*;
 	#[cfg(feature = "sockets")]
 	pub use super::greet_echo::*;
 	#[cfg(all(feature = "alvik", feature = "sockets"))]
 	pub use super::perceive_act_body::*;
-	#[cfg(all(feature = "flash_store", feature = "router"))]
-	pub use super::stored_files::*;
 	#[cfg(feature = "router")]
 	pub use super::visits::*;
 }

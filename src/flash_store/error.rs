@@ -8,8 +8,8 @@ pub type FlashStoreResult<T = ()> = Result<T, FlashStoreError>;
 /// Why a store on flash refused an operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FlashStoreError {
-	/// The flash has no `store` partition.
-	NoPartition,
+	/// The `store` partition was not found, and why.
+	NoPartition(String),
 	/// The partition is not the one the firmware was built for.
 	Partition {
 		/// Where it starts.
@@ -19,15 +19,17 @@ pub enum FlashStoreError {
 		/// The length the firmware was built for.
 		expected: u32,
 	},
-	/// The store was written by a firmware with another layout.
-	Version(u32),
-	/// A store was made and will not mount, by littlefs's error code.
-	Damaged(i32),
+	/// The store is in a format this firmware does not read, by the version its
+	/// header names.
+	Format(u32),
+	/// A store was made and littlefs finds it corrupt.
+	Damaged,
 	/// The path is longer than a file's can be.
 	PathTooLong {
 		/// The path as given.
 		path: String,
-		/// Its length on flash, where each byte outside ASCII takes three.
+		/// Its length on flash, where `%`, a control character and each byte
+		/// outside ASCII take three.
 		encoded: usize,
 		/// The longest taken.
 		max: usize,
@@ -44,7 +46,7 @@ pub enum FlashStoreError {
 		/// The blob's size in bytes.
 		size: u64,
 	},
-	/// The flash refused a read, a write or an erase.
+	/// The flash refused a read, a write or an erase, its reason logged.
 	Flash,
 	/// Any other littlefs error, by its code.
 	Littlefs(i32),
@@ -53,10 +55,7 @@ pub enum FlashStoreError {
 impl fmt::Display for FlashStoreError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::NoPartition => write!(
-				f,
-				"no `store` partition: flash a firmware built for this board"
-			),
+			Self::NoPartition(reason) => write!(f, "{reason}"),
 			Self::Partition {
 				offset,
 				len,
@@ -64,18 +63,19 @@ impl fmt::Display for FlashStoreError {
 			} => write!(
 				f,
 				"the store's partition is {len:#x} bytes at {offset:#x}, and \
-				 this firmware is built for {expected:#x}: flash the layout it \
-				 carries"
+				 this firmware is built for {expected:#x} from the start of a \
+				 sector: flash the layout it carries"
 			),
-			Self::Version(version) => write!(
+			Self::Format(version) => write!(
 				f,
-				"the store on flash has layout {version}, which this firmware \
-				 does not read: remove the store to start again"
+				"the store on flash is in format {version}, which this \
+				 firmware does not read: flash the one that wrote it, or \
+				 remove the store to start again"
 			),
-			Self::Damaged(code) => write!(
+			Self::Damaged => write!(
 				f,
-				"the store on flash is damaged and was left as it is (littlefs \
-				 {code}): remove the store to start again"
+				"the store on flash is damaged and was left as it is: remove \
+				 the store to start again"
 			),
 			Self::PathTooLong { path, encoded, max } => write!(
 				f,
@@ -98,6 +98,17 @@ impl fmt::Display for FlashStoreError {
 }
 
 impl core::error::Error for FlashStoreError {}
+
+impl FlashStoreError {
+	/// Why a littlefs would not mount: only a corrupt one is damage, never one
+	/// the flash refused to read.
+	pub(super) fn unmounted(error: littlefs2::io::Error) -> Self {
+		match error {
+			littlefs2::io::Error::CORRUPTION => Self::Damaged,
+			error => error.into(),
+		}
+	}
+}
 
 impl From<littlefs2::io::Error> for FlashStoreError {
 	fn from(error: littlefs2::io::Error) -> Self {

@@ -30,7 +30,6 @@
 use super::frame_pace::wake_runner;
 #[cfg(feature = "device")]
 use alloc::boxed::Box;
-use core::future::Future;
 #[cfg(feature = "device")]
 use core::pin::Pin;
 #[cfg(feature = "device")]
@@ -93,7 +92,7 @@ impl<T, const N: usize> Queue<T, N> {
 	}
 
 	/// Enqueue, waiting for room on a full queue.
-	pub async fn send_queued(&self, value: T) {
+	pub async fn send_waiting(&self, value: T) {
 		self.inner.send(value).await;
 		wake_runner();
 	}
@@ -134,8 +133,11 @@ pub struct Exchange<In, Out> {
 /// moved into a spawned task — e.g. the router's `run_local` bridge task — to be
 /// answered after the draining system has returned.
 pub struct Reply<Out> {
-	signal: alloc::sync::Arc<Signal<CriticalSectionRawMutex, Out>>,
+	signal: ReplySlot<Out>,
 }
+
+/// Where the answer to one call lands.
+type ReplySlot<Out> = alloc::sync::Arc<Signal<CriticalSectionRawMutex, Out>>;
 
 impl<In, Out: Send, const N: usize> AsyncBridge<In, Out, N> {
 	pub const fn new() -> Self {
@@ -148,27 +150,21 @@ impl<In, Out: Send, const N: usize> AsyncBridge<In, Out, N> {
 	///
 	/// On a full queue no reply is ever produced, so the rejected `input` is
 	/// handed back in `Err` for the caller to do its own fallback (the client
-	/// bails; the server writes a 503).
+	/// bails).
 	pub async fn call(&self, input: In) -> Result<Out, In> {
-		let signal = alloc::sync::Arc::new(Signal::new());
-		let reply = Reply {
-			signal: signal.clone(),
-		};
+		let (exchange, answer) = Exchange::new(input);
 		self.queue
-			.send(Exchange { input, reply })
-			.map_err(|ex| ex.input)?;
-		Ok(signal.wait().await)
+			.send(exchange)
+			.map_err(|exchange| exchange.input)?;
+		Ok(answer.wait().await)
 	}
 
 	/// [`call`](Self::call) that waits for room on a full queue, for work that
 	/// must not be dropped.
-	pub async fn call_queued(&self, input: In) -> Out {
-		let signal = alloc::sync::Arc::new(Signal::new());
-		let reply = Reply {
-			signal: signal.clone(),
-		};
-		self.queue.send_queued(Exchange { input, reply }).await;
-		signal.wait().await
+	pub async fn call_waiting(&self, input: In) -> Out {
+		let (exchange, answer) = Exchange::new(input);
+		self.queue.send_waiting(exchange).await;
+		answer.wait().await
 	}
 
 	/// Responder side: await the next call (for an embassy driver loop).
@@ -189,6 +185,18 @@ where
 }
 
 impl<In, Out> Exchange<In, Out> {
+	/// `input` with a reply slot of its own, and that slot to await.
+	fn new(input: In) -> (Self, ReplySlot<Out>)
+	where
+		Out: Send,
+	{
+		let signal = ReplySlot::new(Signal::new());
+		let reply = Reply {
+			signal: signal.clone(),
+		};
+		(Self { input, reply }, signal)
+	}
+
 	/// Borrow the input without consuming the exchange.
 	pub fn input(&self) -> &In { &self.input }
 
@@ -282,14 +290,13 @@ pub fn try_spawn_driver(
 /// it.
 ///
 /// `bridge` is a `&'static` so it can be a `static` shared with the initiator;
-/// the returned future is `'static` and ready for [`spawn_driver`]. One job is
-/// serviced at a time, matching the existing single-socket drivers.
-pub async fn run_worker<In, Out, const N: usize, Fut>(
+/// the returned future is ready for [`spawn_driver`]. One job is serviced at a
+/// time, so a `worker` may own what it works on, ie the flash.
+pub async fn run_worker<In, Out, const N: usize>(
 	bridge: &'static AsyncBridge<In, Out, N>,
-	worker: impl Fn(In) -> Fut,
+	mut worker: impl AsyncFnMut(In) -> Out,
 ) where
 	Out: Send,
-	Fut: Future<Output = Out>,
 {
 	loop {
 		let (input, reply) = bridge.recv().await.split();
@@ -303,14 +310,13 @@ pub async fn run_worker<In, Out, const N: usize, Fut>(
 /// request/reply capability's embassy side is one line: hand it the `static`
 /// bridge and an `async fn(In) -> Out`.
 #[cfg(feature = "device")]
-pub fn spawn_worker<In, Out, const N: usize, Fut>(
+pub fn spawn_worker<In, Out, const N: usize>(
 	spawner: Spawner,
 	bridge: &'static AsyncBridge<In, Out, N>,
-	worker: impl Fn(In) -> Fut + 'static,
+	worker: impl AsyncFnMut(In) -> Out + 'static,
 ) where
 	In: 'static,
 	Out: Send + 'static,
-	Fut: Future<Output = Out> + 'static,
 {
 	spawn_driver(spawner, run_worker(bridge, worker));
 }

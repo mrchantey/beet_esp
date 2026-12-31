@@ -7,7 +7,7 @@ use super::engine::FlashFolder;
 use super::error::FlashStoreError;
 use super::error::FlashStoreResult;
 use crate::esp32_utils::async_bridge::AsyncBridge;
-use crate::esp32_utils::async_bridge::Exchange;
+use crate::esp32_utils::async_bridge::run_worker;
 use beet::exports::bytes::Bytes;
 use beet::prelude::*;
 use core::ops::Range;
@@ -51,14 +51,11 @@ pub(super) static BRIDGE: AsyncBridge<FlashJob, Result<FlashAnswer>, 4> =
 pub(super) async fn run<Flash: 'static + NorFlash, const BLOCKS: usize>(
 	mut blobs: FlashStoreResult<FlashBlobs<Flash, BLOCKS>>,
 ) {
-	loop {
-		let exchange: Exchange<_, _> = BRIDGE.recv().await;
-		let (job, reply) = exchange.split();
-		reply.send(match &mut blobs {
-			Ok(blobs) => answer(blobs, job).await,
-			Err(error) => Err(error.clone().into()),
-		});
-	}
+	run_worker(&BRIDGE, async |job| match &mut blobs {
+		Ok(blobs) => answer(blobs, job).await,
+		Err(error) => Err(error.clone().into()),
+	})
+	.await
 }
 
 async fn answer<Flash: 'static + NorFlash, const BLOCKS: usize>(
@@ -170,7 +167,7 @@ mod board {
 		mut flash: FlashStorage<'static>,
 	) {
 		let blobs = find_partition(&mut flash, FlashStore::PARTITION)
-			.map_err(|_| FlashStoreError::NoPartition)
+			.map_err(|err| FlashStoreError::NoPartition(err.to_string()))
 			.and_then(|(offset, len)| {
 				FlashBlobs::<_, BLOCKS>::open(flash, offset, len)
 			});

@@ -53,9 +53,8 @@ impl Plugin for PerceiveActBodyPlugin {
 		app.register_type::<WhoAmi>()
 			.register_type::<DriveForDurationAction>()
 			.register_type::<DriveStep>()
-			// the reconnecting transport + its disconnect reaction, so a pushed
-			// scene can also carry them directly (AgentSocket bakes them in).
-			.register_type::<PersistentSocket>()
+			// the disconnect reaction, so a pushed scene can also carry it
+			// directly (AgentSocket bakes it in).
 			.register_type::<ResetOnDisconnect>()
 			// The outbound socket-client transport: wraps a non-reflect codec
 			// `Arc`, so it cannot be a bsx literal — a template provides it,

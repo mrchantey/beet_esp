@@ -357,8 +357,9 @@ esp-storage = { version = "0.9.0", optional = true, features = ["esp32s3"] }
 embedded-storage = { version = "0.3", optional = true }
 # A stored blob's version, digested as it is read.
 md-5 = { version = "0.11", default-features = false, optional = true }
-# The C littlefs, the file system of the `flash_store` feature.
-littlefs2 = { version = "0.8.1", optional = true, default-features = false, features = ["c-stubs"] }
+# The C littlefs, the file system of the `flash_store` feature, by beet's fork of
+# its Rust half.
+littlefs2 = { package = "beet_fork_littlefs2", version = "0.8.1-beet.1", path = "../beet_fork/littlefs2", optional = true, default-features = false, features = ["c-stubs"] }
 
 # The DHCP server the `proxy` box runs on its access point (`net::access_point`),
 # over this crate's own edge-nal adapter rather than edge-nal-embassy, whose

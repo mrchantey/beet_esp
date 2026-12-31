@@ -65,9 +65,9 @@ pub mod board;
 // its `#[panic_handler]` (which would collide with the firmware's).
 #[cfg(all(test, feature = "device"))]
 mod device_test;
-// Blobs on the board's own flash, the engine compiled for a host's tests too.
 #[cfg(feature = "device")]
 pub mod esp32_plugin;
+// Blobs on the board's own flash, the engine compiled for a host's tests too.
 #[cfg(feature = "flash_store")]
 pub mod flash_store;
 // ESP32 runtime plumbing: heap/PSRAM, health, the async bridge, the SNTP clock.

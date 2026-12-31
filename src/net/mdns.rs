@@ -538,7 +538,7 @@ impl<'a> Reader<'a> {
 mod tests {
 	use super::*;
 
-	#[test]
+	#[beet::test]
 	fn query_roundtrips_through_is_query_for() {
 		let mut buf = [0u8; 256];
 		let len = build_query(&mut buf, "beet-esp").unwrap();
@@ -546,7 +546,7 @@ mod tests {
 		assert!(!is_query_for(&buf[..len], "other"));
 	}
 
-	#[test]
+	#[beet::test]
 	fn answer_roundtrips_through_parse_answer() {
 		let ip = Ipv4Address::new(192, 168, 1, 42);
 		let mut buf = [0u8; 256];
@@ -555,7 +555,7 @@ mod tests {
 		assert_eq!(parse_answer(&buf[..len], "other"), None);
 	}
 
-	#[test]
+	#[beet::test]
 	fn query_is_not_mistaken_for_answer() {
 		let mut buf = [0u8; 256];
 		let len = build_query(&mut buf, "beet-esp").unwrap();
@@ -563,7 +563,7 @@ mod tests {
 		assert_eq!(parse_answer(&buf[..len], "beet-esp"), None);
 	}
 
-	#[test]
+	#[beet::test]
 	fn answer_is_not_mistaken_for_query() {
 		let ip = Ipv4Address::new(10, 0, 0, 5);
 		let mut buf = [0u8; 256];
@@ -572,7 +572,7 @@ mod tests {
 		assert!(!is_query_for(&buf[..len], "beet-esp"));
 	}
 
-	#[test]
+	#[beet::test]
 	fn case_insensitive_match() {
 		let mut buf = [0u8; 256];
 		let len = build_query(&mut buf, "Beet-ESP").unwrap();
