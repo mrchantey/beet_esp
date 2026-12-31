@@ -1,39 +1,61 @@
 //! The firmware runtime: every capability plugin the build's features turn on,
-//! so a binary is this plugin plus its baked entry.
+//! so a binary is this plugin plus its baked entry. What it holds of Beet is a
+//! plugin of its own, which a machine without the esp toolchain can link.
 
 use crate::prelude::*;
 use beet::prelude::*;
 
-/// Adds the chip bring-up and each capability plugin the enabled features
-/// allow: Wi-Fi with the `.env` static IP, the scene server and router, the
-/// on-board LED, the Alvik, the M5StickS3 or the M5CoreS3, scripting's
-/// registrations and the [`extra`](crate::extra) pieces. What runs is the
-/// entry's: pair it with a [`BakedEntry`], as `src/main.rs` does with
-/// `firmware.bsx`.
+/// Adds the chip's drivers to the [`BeetRuntimePlugin`]: its bring-up and each
+/// part the enabled features allow, ie Wi-Fi with the `.env` static IP, the
+/// Alvik, the M5StickS3 or the M5CoreS3. What runs is the entry's: pair it
+/// with a [`BakedEntry`], as `src/main.rs` does with `firmware.bsx`.
 ///
 /// Its runner never returns, so it needs a board; see
 /// [`#[beet_esp::main]`](crate::main).
+#[cfg(feature = "device")]
 pub struct EspRuntimePlugin;
 
+#[cfg(feature = "device")]
 impl Plugin for EspRuntimePlugin {
 	fn build(&self, app: &mut App) {
-		app.add_plugins((Esp32Plugin, HealthPlugin));
+		// the chip first, whose clock the runtime samples as it installs
+		app.add_plugins((Esp32Plugin, HealthPlugin))
+			.install_types::<BeetRuntimePlugin>();
 		// a static IPv4 from `WIFI_STATIC_IP`, so a controller reaches the
 		// device at a fixed address with no lookup
 		#[cfg(feature = "wifi")]
 		app.add_plugins(WifiPlugin::default().with_env_static_ip());
-		// the scene server and the `$entity` and `$res` bindings a scene binds by
-		#[cfg(feature = "scene_server")]
-		app.add_plugins(EspScenePlugin)
-			.install_types::<RecordPlugin>();
-		#[cfg(feature = "led")]
-		app.install_types::<LedPlugin>();
 		#[cfg(feature = "alvik")]
 		app.add_plugins(AlvikPlugin);
 		#[cfg(feature = "m5_stick_s3")]
 		app.add_plugins(M5StickS3Plugin);
 		#[cfg(feature = "m5_core_s3")]
 		app.add_plugins(M5CoreS3Plugin);
+	}
+}
+
+/// Everything of Beet the firmware installs, by feature, needing no chip: the
+/// scene server and router, the page a display shows, the LED's components and
+/// the [`extra`](crate::extra) pieces. A plugin of Beet's goes here and never
+/// beside a driver, so that the `stand-in` binary, which is this alone, grows
+/// as the firmware does (`just size`).
+#[derive(Default)]
+pub struct BeetRuntimePlugin;
+
+impl Plugin for BeetRuntimePlugin {
+	fn build(&self, app: &mut App) {
+		app.install_types::<(
+			beet::exports::bevy::time::TimePlugin,
+			CrateCheckPlugin,
+		)>();
+		// the scene server and the `$entity` and `$res` bindings a scene binds by
+		#[cfg(feature = "scene_server")]
+		app.add_plugins(EspScenePlugin)
+			.install_types::<RecordPlugin>();
+		#[cfg(feature = "led")]
+		app.install_types::<LedPlugin>();
+		#[cfg(feature = "pixel")]
+		app.install_types::<PagePlugin>();
 		#[cfg(feature = "action")]
 		app.add_plugins(ExtraPlugin);
 	}
@@ -43,7 +65,7 @@ impl Plugin for EspRuntimePlugin {
 /// firmware's own registrations, the scenes in the build their
 /// `<RequireCfg/>` names, so a build with neither actions nor an LED has none.
 /// On device, through `just test`.
-#[cfg(all(test, any(feature = "action", feature = "led")))]
+#[cfg(all(test, feature = "device", any(feature = "action", feature = "led")))]
 mod test {
 	use crate::prelude::*;
 	use beet::prelude::*;
@@ -55,6 +77,34 @@ mod test {
 		app.add_plugins(EspRuntimePlugin);
 		BsxParser::spawn_checked(app.world_mut(), markup).unwrap();
 		app.world_mut().flush();
+	}
+
+	/// A plugin of Beet's installed beside a driver would be in the firmware and
+	/// not in its stand-in, which would then weigh too little.
+	#[cfg(any(feature = "m5_stick_s3", feature = "m5_core_s3"))]
+	#[beet::test]
+	fn drivers_register_nothing_of_beets() {
+		let types = |app: App| {
+			app.world()
+				.resource::<AppTypeRegistry>()
+				.read()
+				.iter()
+				.map(|registration| registration.type_info().type_path())
+				.filter(|path| {
+					path.starts_with("beet_") && !path.starts_with("beet_esp")
+				})
+				.collect::<HashSet<_>>()
+		};
+		let mut firmware = App::new();
+		firmware.add_plugins(EspRuntimePlugin);
+		let mut stand_in = App::new();
+		stand_in.add_plugins(BeetRuntimePlugin);
+		let stand_in = types(stand_in);
+		types(firmware)
+			.into_iter()
+			.filter(|path| !stand_in.contains(path))
+			.collect::<Vec<_>>()
+			.xpect_empty();
 	}
 
 	/// [`check`] each scene named, relative to `examples/`.

@@ -390,5 +390,9 @@ check-test)
 	shift
 	check_test "$@"
 	;;
+# the cargo config the runtime named $2 builds with, for its stand-in
+profile)
+	profile "$(jq -cn --arg name "${2:?runtime}" '{name: $name}')"
+	;;
 *) die "usage: board.sh secrets <role> [--execute] | build <bin> [board] | check <bin> [board] | flash <bin> [board] [--execute] | monitor <bin> | test <board> | check-test <board>" ;;
 esac

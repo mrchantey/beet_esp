@@ -52,6 +52,14 @@ path              = "src/bin/flash-firmware.rs"
 required-features = ["device", "alvik"]
 test              = false
 
+# The firmware with no chip beneath it, linked for a Cortex-M by stock Rust so
+# that its size is known on a machine without the esp toolchain (`just size`).
+[[bin]]
+name              = "stand-in"
+path              = "src/bin/stand-in.rs"
+required-features = ["stand_in"]
+test              = false
+
 [features]
 # The default `cargo run` target: the scene-server firmware on a bare ESP32
 # breakout (on-board WS2812 driven by a JavaScript `Script`). `router` pulls in `wifi`;
@@ -98,14 +106,17 @@ flash_store = [
   "dep:embassy-futures",
   "dep:md-5",
 ]
+# What links the `stand-in`: its entropy and critical sections, each a stub.
+# `scripts/firmware-size.py` picks the rest from the runtime it stands in for.
+stand_in = ["dep:getrandom", "dep:critical-section", "critical-section/restore-state-bool"]
 # On-board WS2812 LED over RMT (the `led` module). The pure `LedColor`/`HueFade`
 # components compile on the host; the RMT driver compiles only under `device`.
 led = []
 # A board's display and buttons as a beet pixel surface and its controls (the
 # `surface` module): beet's no_std `pixel`, the theme and widgets a document
-# names, and mipidsi for the display's controller over SPI.
+# names, and mipidsi for the display's controller over SPI. The page alone
+# (`page`) needs no `device`, which each board turns on.
 pixel = [
-  "device",
   "beet/pixel",
   "beet/style",
   "beet/template",
@@ -117,11 +128,13 @@ pixel = [
 ]
 # The M5StickS3 by M5Stack (`board::M5StickS3`): its power chip, display and buttons,
 # and its flash layout as the firmware's `board::TargetBoard`.
-m5_stick_s3 = ["pixel", "i2c_bus"]
+m5_stick_s3 = ["device", "pixel", "i2c_bus"]
 # An I2C bus several of a board's chips share (`board::I2cBus`).
 i2c_bus = ["device"]
 # A finger on a board's display as its page's pointer (`surface::TouchPlugin`).
-touch = ["pixel", "i2c_bus", "beet/surface_input"]
+touch = ["device", "pointer", "i2c_bus"]
+# The page a finger or mouse points at, which a touch controller tells of.
+pointer = ["pixel", "beet/surface_input"]
 # The M5CoreS3 by M5Stack (`board::M5CoreS3`): its power chips, display and touch,
 # and its flash layout as the firmware's `board::TargetBoard`.
 m5_core_s3 = ["touch"]
