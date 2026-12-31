@@ -53,6 +53,16 @@ cargo run   --release          # flash + monitor (probe-rs runner)
 cargo test -p beet_esp --lib   # on-hardware tests (beet's own harness, see src/device_test.rs)
 ```
 
+How large the M5StickS3's firmware is of Beet, on any machine and with no esp toolchain:
+
+```shell
+just size                           # its growth since the size last kept, by crate
+just size m5-stick-s3 --keep        # and keep this one, in `sizes/`
+just size m5-stick-s3 --keep --image 7963120   # with what `board.sh build` prints for these commits
+```
+
+It links `BeetRuntimePlugin`, all the firmware holds of Beet, with the features `main.bsx` declares, and fails where the image it foresees is past the declared `size_budget_kib`. It leaves out the drivers, the script engine and the flash store. See `scripts/firmware-size.py`.
+
 The target (`xtensa-esp32s3-none-elf`), runner and `build-std` are configured in
 `.cargo/config.toml`.
 
