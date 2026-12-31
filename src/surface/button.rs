@@ -200,8 +200,7 @@ pub fn read_gpio_buttons(mut buttons: Query<(&GpioInput, &mut ButtonEdges)>) {
 /// dropped, as a key no document binds is.
 pub fn press_buttons(
 	mut buttons: Query<(&SurfaceButton, &mut ButtonEdges)>,
-	surfaces: Query<&Controls>,
-	controls: Query<&Control>,
+	controls: NamedControls,
 	mut commands: Commands,
 ) {
 	for (button, mut edges) in buttons.iter_mut() {
@@ -209,16 +208,9 @@ pub fn press_buttons(
 			continue;
 		}
 		let edges = core::mem::take(&mut edges.0);
-		// what a press starts is a few frames' work, and not every button's
-		// driver has an interrupt to say so
-		wake_runner();
-		let Some(control) = surfaces.get(button.surface).ok().and_then(|own| {
-			own.iter().find(|entity| {
-				controls.get(*entity).is_ok_and(|control| {
-					control.name().as_str() == button.control.as_str()
-				})
-			})
-		}) else {
+		let Some(control) =
+			controls.get(button.surface, button.control.as_str())
+		else {
 			continue;
 		};
 		for pressed in edges {

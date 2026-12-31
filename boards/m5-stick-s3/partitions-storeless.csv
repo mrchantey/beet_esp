@@ -1,5 +1,5 @@
-# The M5StickS3's flash layout for a firmware without `flash_store`, ie its
-# on-device tests, whose image is larger than the firmware's: `partitions.csv`
+# The M5StickS3's flash layout for a firmware without `flash_store`, ie all its
+# on-device tests but the store's, whose image is larger than the firmware's: `partitions.csv`
 # with the store's blocks given to the app. Flashing it loses what the board
 # stored.
 # Name,   Type, SubType,   Offset,   Size

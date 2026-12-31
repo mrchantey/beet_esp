@@ -44,7 +44,10 @@ beet *args:
 	# built in the beet checkout, since this directory's toolchain and
 	# `.cargo/config.toml` target the esp32, then run here so it discovers this
 	# entry and its `.env`
-	(cd {{beet_dir}} && cargo build -p beet-cli)
+	cargo=cargo
+	# a shared machine queues its builds
+	command -v cargo-queue >/dev/null && cargo=cargo-queue
+	(cd {{beet_dir}} && $cargo build -p beet-cli)
 	"${CARGO_TARGET_DIR:-{{beet_dir}}/target}/debug/beet" {{args}}
 
 # Format this crate and its macros with the pinned nightly. Never `cargo fmt`.
@@ -106,8 +109,10 @@ check-all:
 	gate build --no-default-features --features device,led --example led_scan
 	gate build --no-default-features --features ble --example bluetooth-client
 	gate build --no-default-features --features device,quickjs --example scripting_bench
-	gate test -p beet_esp --lib --no-run --no-default-features --features m5_stick_s3,scene_server,quickjs
-	gate test -p beet_esp --lib --no-run --no-default-features --features m5_core_s3,scene_server,quickjs
+	scripts/board.sh check-test m5-stick-s3
+	scripts/board.sh check-test m5-core-s3
+	# every capability on each board with room for them
+	gate check --features m5_core_s3
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features --features led,alvik,router
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features --features flash_store
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features

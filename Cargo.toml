@@ -117,9 +117,11 @@ pixel = [
 ]
 # The M5StickS3 by M5Stack (`board::M5StickS3`): its power chip, display and buttons,
 # and its flash layout as the firmware's `board::TargetBoard`.
-m5_stick_s3 = ["pixel"]
+m5_stick_s3 = ["pixel", "i2c_bus"]
+# An I2C bus several of a board's chips share (`board::I2cBus`).
+i2c_bus = ["device"]
 # A finger on a board's display as its page's pointer (`surface::TouchPlugin`).
-touch = ["pixel", "beet/surface_input"]
+touch = ["pixel", "i2c_bus", "beet/surface_input"]
 # The M5CoreS3 by M5Stack (`board::M5CoreS3`): its power chips, display and touch,
 # and its flash layout as the firmware's `board::TargetBoard`.
 m5_core_s3 = ["touch"]
@@ -228,14 +230,14 @@ path             = "examples/scripting/scripting_bench.rs"
 required-features = ["device", "quickjs"]
 
 [dependencies]
-# rquickjs's bare-metal build, reached through `beet::exports::rquickjs`. This
-# edge selects the no_std allocator mode (`rust-alloc`, no `std`) for the xtensa
-# target, unified with the `beet_action` re-export. The bundled C engine is
-# compiled by the `cc` crate against the espup clang toolchain.
-# rquickjs ships no prebuilt FFI bindings for xtensa, so we generate them at
+# QuickJS's bare-metal build, the fork Beet takes, reached through
+# `beet::exports::rquickjs`. This edge selects the no_std allocator mode
+# (`rust-alloc`, no `std`) for the xtensa target, unified with the `beet_action`
+# re-export. The bundled C engine is compiled by the `cc` crate against the espup
+# clang toolchain. rquickjs ships no prebuilt FFI bindings for xtensa, so we generate them at
 # build time with `bindgen` (libclang from espup's esp-clang, pointed at the
 # xtensa sysroot via `BINDGEN_EXTRA_CLANG_ARGS_*` in `.cargo/config.toml`).
-rquickjs = { version = "0.14", default-features = false, features = [
+rquickjs = { package = "beet_fork_rquickjs-core", version = "0.14.0-beet.1", path = "../beet_fork/rquickjs-core", default-features = false, features = [
   "rust-alloc",
   "bindgen",
 ], optional = true }

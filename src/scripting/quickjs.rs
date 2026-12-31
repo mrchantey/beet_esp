@@ -110,3 +110,82 @@ extern "C" fn beet_esp_wall_us() -> i64 {
 extern "C" fn abort() -> ! {
 	panic!("quickjs C runtime called abort()");
 }
+
+#[cfg(test)]
+mod test {
+	use crate::esp32_utils::async_utils::install_async_spawner;
+	use crate::esp32_utils::health::snapshot;
+	use beet::prelude::*;
+	use core::time::Duration;
+	use embassy_futures::select::Either;
+	use embassy_futures::select::select;
+
+	/// Runs `script` under a budget far shorter than the default, in an app of
+	/// its own updated until it answers.
+	async fn run<Output>(script: &str) -> Result<Output>
+	where
+		Output: 'static + Send + Sync + serde::de::DeserializeOwned,
+	{
+		let script = Script::<(), Output>::new(script);
+		let config = ScriptConfig::default().with_limits(ScriptLimits {
+			timeout: Duration::from_millis(200),
+			..default()
+		});
+		let mut app = App::new();
+		app.add_plugins(AsyncPlugin);
+		install_async_spawner(&mut app);
+		let world = app.world().resource::<AsyncWorld>().clone();
+		let updates = async {
+			loop {
+				app.update();
+				async_ext::yield_now().await;
+			}
+		};
+		match select(script.run((), world, &config), updates).await {
+			Either::First(answer) => answer,
+			Either::Second(never) => never,
+		}
+	}
+
+	/// Recursion without end is an error the script may catch, thrown before the
+	/// stack of the task running it overflows, and the next script runs.
+	#[beet::test]
+	async fn stops_recursion_without_end() {
+		let calls = run::<u32>(
+			"{ let count = 0; const recurse = () => { count++; recurse() }; \
+			 try { recurse() } catch (err) { \
+			 if (!(err instanceof RangeError)) throw err } return count }",
+		)
+		.await
+		.unwrap();
+		let levels = run::<u32>(
+			"{ let tree = { children: [] }; \
+			 for (let i = 0; i < 500; i++) tree = { children: [tree] }; \
+			 let deepest = 0; const walk = (node, depth) => { \
+			 deepest = Math.max(deepest, depth); \
+			 node.children.forEach(child => walk(child, depth + 1)) }; \
+			 try { walk(tree, 1) } catch (err) {} return deepest }",
+		)
+		.await
+		.unwrap();
+		info!(
+			"{calls} calls deep, {levels} levels of a tree, {} bytes of the \
+			 stack never used",
+			snapshot().stack_headroom
+		);
+		(calls >= 50).xpect_true();
+		run::<u32>("1 + 1").await.unwrap().xpect_eq(2);
+	}
+
+	/// Each job is over too soon for the engine's own interrupt to stop it.
+	#[beet::test]
+	async fn stops_a_job_that_queues_itself() {
+		run::<()>(
+			"{ const again = () => Promise.resolve().then(again); again() }",
+		)
+		.await
+		.unwrap_err()
+		.to_string()
+		.xpect_contains("timed out");
+	}
+}

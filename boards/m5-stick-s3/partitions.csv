@@ -4,7 +4,7 @@
 # the last 64 KiB block, which an app flash never erases.
 # `store` (`flash_store`) sits below it in blocks of its own, and a board
 # flashed with it moved or resized loses what it stored. It is as large as
-# leaves the firmware its budget (`scripts/board.sh`).
+# leaves the firmware its budget (`main.bsx`).
 # Name,   Type, SubType,   Offset,   Size
 nvs,      data, nvs,       0x9000,   0x4000,
 phy_init, data, phy,       0xf000,   0x1000,

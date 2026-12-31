@@ -35,6 +35,8 @@ use embassy_futures::select::select;
 use embassy_net::Stack;
 use embassy_net::tcp::TcpSocket;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
 use embassy_time::Duration;
 use embedded_io_async::Write as _;
@@ -73,16 +75,12 @@ impl Drop for StopOnDrop {
 	fn drop(&mut self) { self.0.signal(()); }
 }
 
-/// How often a server with no network yet looks for one.
-const STACK_POLL: core::time::Duration = core::time::Duration::from_millis(100);
-
 /// beet's server backend hook (see [`HttpServer::set_backend`]): run on the async
 /// layer with an [`AsyncEntity`], mirroring `HttpServer::start_mini`.
 ///
-/// Reads the port off the [`HttpServer`] component, waits for the embassy
-/// [`Stack`]/[`Spawner`] (published by [`start_wifi`](super::start_wifi)) to
-/// exist, since the facet can start before Wi-Fi is up, then spawns the accept
-/// loop (plus the mDNS responder when the entity carries an [`MdnsAdvertiser`]).
+/// Reads the port off the [`HttpServer`] component, then spawns the accept
+/// loop on the [`Stack`] published by [`start_wifi`](super::start_wifi)
+/// (plus the mDNS responder when the entity carries an [`MdnsAdvertiser`]).
 /// The future then holds the server open until `shutdown` resolves; ending it
 /// stops the embassy task, closing the listening socket and the responder.
 fn start_esp_server(
@@ -110,65 +108,84 @@ fn start_esp_server(
 		let stop: StopSignal = Arc::new(Signal::new());
 		let _stop_on_drop = StopOnDrop(stop.clone());
 
-		// The facet may start before `start_wifi` has published the Stack, and a
-		// board with no network never publishes one. So sleep between looks: a
-		// `world().with(..)` completes inside the sync point it is awaited in, and
-		// a loop of them alone never lets the frame end. The accept loop spawns
-		// inside the window, on the embassy thread.
-		loop {
-			let stop = stop.clone();
-			#[cfg(feature = "mdns")]
-			let mdns_hostname = mdns_hostname.clone();
-			let started = entity
-				.world()
-				.with(move |world: &mut World| {
-					let Some(stack) =
-						world.get_non_send::<Stack<'static>>().copied()
-					else {
-						return false;
-					};
-					let spawner = *world.non_send::<Spawner>();
-					let serve = async move {
-						// One mDNS task per server entity that asked for it; it
-						// owns the multicast socket and serves both responder and
-						// resolver, living exactly as long as the accept loop.
-						#[cfg(feature = "mdns")]
-						if let Some(hostname) = mdns_hostname {
-							embassy_futures::join::join(
-								server_loop(stack, port, id),
-								super::mdns::mdns_task(stack, hostname),
-							)
-							.await;
-							return;
-						}
-						server_loop(stack, port, id).await
-					};
-					spawn_driver(spawner, async move {
-						select(serve, stop.wait()).await;
-						info!("HTTP server on :{} stopped", port);
-					});
-					true
-				})
-				.await;
-			if started {
-				break;
-			}
-			time_ext::sleep(STACK_POLL).await;
+		// `start_wifi` publishes the stack in `Startup`, ahead of the first sync
+		// point there is to look from, so a board with none has no network and
+		// never will. The accept loop spawns inside the window, on the embassy
+		// thread.
+		let started = entity
+			.world()
+			.with(move |world: &mut World| {
+				let Some(stack) =
+					world.get_non_send::<Stack<'static>>().copied()
+				else {
+					return false;
+				};
+				let spawner = *world.non_send::<Spawner>();
+				let serve = async move {
+					// One mDNS task per server entity that asked for it; it
+					// owns the multicast socket and serves both responder and
+					// resolver, living exactly as long as the accept loop.
+					#[cfg(feature = "mdns")]
+					if let Some(hostname) = mdns_hostname {
+						embassy_futures::join::join(
+							server_loop(stack, port, id),
+							super::mdns::mdns_task(stack, hostname),
+						)
+						.await;
+						return;
+					}
+					server_loop(stack, port, id).await
+				};
+				spawn_driver(spawner, async move {
+					select(serve, stop.wait()).await;
+					info!("HTTP server on :{} stopped", port);
+				});
+				true
+			})
+			.await;
+		if !started {
+			warn!("no network, so nothing is served on :{port}");
 		}
 		shutdown.wait().await;
 		Ok(())
 	})
 }
 
-/// Accept connections forever; parse each into a beet [`Request`], hand it to the
-/// ECS for a [`Response`] via [`SERVER_BRIDGE`], and serialise the reply back to
-/// the socket. Runs as an embassy task.
+/// How many sockets listen on a server's port, as many as a browser opens to
+/// one host. A socket answering or closing is not listening, and a connection
+/// none listens for is refused.
+///
+/// Together they hold 24 KB of heap, buffers included, where the M5CoreS3 had
+/// 2 MB free at its tightest, loading a scene over Wi-Fi as they answered.
+const LISTENERS: usize = 6;
+
+/// Serve `port` for as long as it is polled, its [`LISTENERS`] each reading a
+/// request of their own and answering in turn.
 async fn server_loop(stack: Stack<'static>, port: u16, entity: Entity) {
 	stack.wait_config_up().await;
 	if let Some(cfg) = stack.config_v4() {
 		info!("HTTP server: http://{}:{}", cfg.address.address(), port);
 	}
+	let turn = Mutex::<NoopRawMutex, ()>::new(());
+	// each is boxed as it is made: they hold their buffers, and all of them
+	// together would overrun the stack they are made on
+	embassy_futures::join::join_array(core::array::from_fn::<_, LISTENERS, _>(
+		|_| Box::pin(accept_loop(stack, port, entity, &turn)),
+	))
+	.await;
+}
 
+/// Accept connections forever on one socket; parse each into a beet
+/// [`Request`], hand it to the ECS for a [`Response`] via [`SERVER_BRIDGE`], and
+/// serialize the reply back to the socket. The `turn` is held while the world
+/// answers, so requests never interleave there, and never while a client is
+/// waited on.
+async fn accept_loop(
+	stack: Stack<'static>,
+	port: u16,
+	entity: Entity,
+	turn: &Mutex<NoopRawMutex, ()>,
+) {
 	loop {
 		let mut rx = [0u8; 1536];
 		let mut tx = [0u8; 1536];
@@ -199,7 +216,11 @@ async fn server_loop(stack: Stack<'static>, port: u16, entity: Entity) {
 		// the request holds the body now
 		drop(raw);
 
-		let response = match SERVER_BRIDGE.call((entity, request)).await {
+		let answered = {
+			let _turn = turn.lock().await;
+			SERVER_BRIDGE.call((entity, request)).await
+		};
+		let response = match answered {
 			Ok(response) => response,
 			Err(_) => {
 				warn!("server queue full; dropping request on :{}", port);
@@ -211,7 +232,7 @@ async fn server_loop(stack: Stack<'static>, port: u16, entity: Entity) {
 		let bytes = match http_ext::serialize_http_response(response).await {
 			Ok(bytes) => bytes,
 			Err(e) => {
-				warn!("serialise failed: {:?}", e);
+				warn!("serialize failed: {:?}", e);
 				socket.close();
 				continue;
 			}
@@ -323,6 +344,245 @@ async fn read_http(
 #[cfg(test)]
 mod test {
 	use super::*;
+	use crate::esp32_utils::heap_usage::HeapUsage;
+	use alloc::collections::VecDeque;
+	use core::cell::RefCell;
+	use core::net::Ipv4Addr;
+	use core::task::Context;
+	use core::task::Waker;
+	use embassy_futures::join::join_array;
+	use embassy_futures::select::Either;
+	use embassy_net::Ipv4Cidr;
+	use embassy_net::StackResources;
+	use embassy_net::StaticConfigV4;
+	use embassy_net::driver;
+	use embassy_time::Timer;
+
+	/// A network of one board, each frame it sends its own to receive.
+	#[derive(Default)]
+	struct Loopback {
+		frames: RefCell<VecDeque<Vec<u8>>>,
+		waker: Option<Waker>,
+	}
+
+	struct Received(Vec<u8>);
+	struct Sending<'a>(&'a Loopback);
+
+	impl driver::RxToken for Received {
+		fn consume<R, F: FnOnce(&mut [u8]) -> R>(mut self, func: F) -> R {
+			func(&mut self.0)
+		}
+	}
+
+	impl driver::TxToken for Sending<'_> {
+		fn consume<R, F: FnOnce(&mut [u8]) -> R>(
+			self,
+			len: usize,
+			func: F,
+		) -> R {
+			let mut frame = alloc::vec![0; len];
+			let result = func(&mut frame);
+			self.0.frames.borrow_mut().push_back(frame);
+			if let Some(waker) = &self.0.waker {
+				waker.wake_by_ref();
+			}
+			result
+		}
+	}
+
+	impl driver::Driver for Loopback {
+		type RxToken<'a> = Received;
+		type TxToken<'a> = Sending<'a>;
+
+		fn receive(
+			&mut self,
+			cx: &mut Context,
+		) -> Option<(Self::RxToken<'_>, Self::TxToken<'_>)> {
+			self.waker = Some(cx.waker().clone());
+			let frame = self.frames.borrow_mut().pop_front()?;
+			Some((Received(frame), Sending(self)))
+		}
+		fn transmit(&mut self, cx: &mut Context) -> Option<Self::TxToken<'_>> {
+			self.waker = Some(cx.waker().clone());
+			Some(Sending(self))
+		}
+		fn link_state(&mut self, _cx: &mut Context) -> driver::LinkState {
+			driver::LinkState::Up
+		}
+		fn capabilities(&self) -> driver::Capabilities {
+			let mut capabilities = driver::Capabilities::default();
+			capabilities.max_transmission_unit = 1514;
+			capabilities
+		}
+		fn hardware_address(&self) -> driver::HardwareAddress {
+			driver::HardwareAddress::Ethernet([2, 0, 0, 0, 0, 1])
+		}
+	}
+
+	/// A client's end of a connection, which acknowledges what it was sent for
+	/// as long as it is held, as a system does for a program done with it.
+	struct Client(TcpSocket<'static>);
+
+	impl Client {
+		fn new(stack: Stack<'static>) -> Self {
+			let mut socket = TcpSocket::new(
+				stack,
+				Box::leak(Box::new([0; 512])),
+				Box::leak(Box::new([0; 512])),
+			);
+			socket.set_timeout(Some(Duration::from_secs(5)));
+			Self(socket)
+		}
+
+		/// The status line one request is answered with, or why it had none.
+		async fn status(&mut self) -> Result<String, String> {
+			let Self(socket) = self;
+			socket
+				.connect((ADDRESS, PORT))
+				.await
+				.map_err(|err| format!("{err:?}"))?;
+			socket
+				.write_all(b"GET / HTTP/1.1\r\ncontent-length: 0\r\n\r\n")
+				.await
+				.map_err(|err| format!("{err:?}"))?;
+			read_http(socket)
+				.await
+				.map(|raw| {
+					String::from_utf8_lossy(&raw)
+						.lines()
+						.next()
+						.unwrap_or_default()
+						.to_string()
+				})
+				.map_err(|err| format!("{err:?}"))
+		}
+	}
+
+	/// Connect and say nothing for as long as it is polled.
+	async fn idle(stack: Stack<'static>) {
+		let mut rx = [0u8; 64];
+		let mut tx = [0u8; 64];
+		let mut socket = TcpSocket::new(stack, &mut rx, &mut tx);
+		socket.connect((ADDRESS, PORT)).await.ok();
+		core::future::pending::<()>().await;
+	}
+
+	const ADDRESS: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 1);
+	const PORT: u16 = 8337;
+	/// How many clients ask one after another.
+	const IN_A_ROW: usize = LISTENERS * 2;
+	/// Long enough for every listener to be listening.
+	const SETTLED: Duration = Duration::from_millis(100);
+
+	/// What [`answers_every_connection`]'s clients were told.
+	struct Answers {
+		/// Each asked as soon as the one before was answered.
+		in_a_row: Vec<Result<String, String>>,
+		/// As many as there are listeners, asked together.
+		at_once: Vec<Result<String, String>>,
+		/// Asked while every listener holds a client that says nothing.
+		beyond: Result<String, String>,
+		/// Whether the world ever held two requests.
+		overlapped: bool,
+	}
+
+	/// A page asks for several files at once or one after another, and each
+	/// connection it opens is answered, one request in the world at a time. One
+	/// more than there are listeners is refused, never left waiting.
+	#[beet::test]
+	async fn answers_every_connection() {
+		let answers = crate::device_test::on_embassy(|_| async {
+			let (stack, mut runner) = embassy_net::new(
+				Loopback::default(),
+				embassy_net::Config::ipv4_static(StaticConfigV4 {
+					address: Ipv4Cidr::new(ADDRESS, 24),
+					gateway: None,
+					dns_servers: Default::default(),
+				}),
+				// the listeners, a client for each, asking and silent, those in
+				// a row, the one beyond them, and the stack's own for DNS
+				Box::leak(Box::new(StackResources::<
+					{ LISTENERS * 3 + IN_A_ROW + 2 },
+				>::new())),
+				1,
+			);
+			let overlapped = core::cell::Cell::new(false);
+			let world_side = async {
+				loop {
+					let (_, reply) = SERVER_BRIDGE.recv().await.split();
+					// long enough for another request to be read
+					Timer::after(Duration::from_millis(20)).await;
+					if let Some(other) = SERVER_BRIDGE.try_recv() {
+						overlapped.set(true);
+						other.split().1.send(Response::ok());
+					}
+					reply.send(Response::ok());
+				}
+			};
+			let served = embassy_futures::join::join3(
+				runner.run(),
+				server_loop(stack, PORT, Entity::PLACEHOLDER),
+				world_side,
+			);
+			let held =
+				|| HeapUsage::internal().used + HeapUsage::external().used;
+			let unserved = held();
+			let clients = async {
+				stack.wait_config_up().await;
+				Timer::after(SETTLED).await;
+				info!(
+					"{LISTENERS} listeners hold {} bytes",
+					held().saturating_sub(unserved)
+				);
+				let mut clients =
+					core::array::from_fn::<_, IN_A_ROW, _>(|_| {
+						Client::new(stack)
+					});
+				let mut in_a_row = Vec::new();
+				for client in &mut clients {
+					in_a_row.push(client.status().await);
+				}
+				info!("in a row: {in_a_row:?}");
+				Timer::after(SETTLED).await;
+				let mut clients = [(); LISTENERS].map(|_| Client::new(stack));
+				let at_once: Vec<_> = join_array(
+					clients.each_mut().map(|client| client.status()),
+				)
+				.await
+				.into();
+				info!("at once: {at_once:?}");
+				Timer::after(SETTLED).await;
+				let beyond = match select(
+					join_array([(); LISTENERS].map(|_| idle(stack))),
+					async {
+						Timer::after(SETTLED).await;
+						Client::new(stack).status().await
+					},
+				)
+				.await
+				{
+					Either::First(_) => Err("not held".to_string()),
+					Either::Second(beyond) => beyond,
+				};
+				Answers {
+					in_a_row,
+					at_once,
+					beyond,
+					overlapped: overlapped.get(),
+				}
+			};
+			match select(served, clients).await {
+				Either::First(_) => unreachable!("a server never ends"),
+				Either::Second(answers) => answers,
+			}
+		})
+		.await;
+		for status in answers.in_a_row.into_iter().chain(answers.at_once) {
+			status.unwrap().xpect_contains("200");
+		}
+		answers.beyond.xpect_eq(Err("ConnectionReset".to_string()));
+		answers.overlapped.xpect_false();
+	}
 
 	/// A request whose headers name `named` bytes of body, holding `sent`.
 	fn request(named: usize, sent: usize) -> Vec<u8> {

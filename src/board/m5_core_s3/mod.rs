@@ -1,12 +1,9 @@
 //! The M5CoreS3, declared: its pins, flash, power, display and touch.
 mod power;
 use crate::board::*;
-use crate::esp32_utils::frame_pace::FramePace;
 use crate::surface::*;
 use beet::exports::bevy::math::UVec2;
-use beet::prelude::material::classes;
 use beet::prelude::*;
-use core::time::Duration;
 use esp_hal::psram::FlashFreq;
 use esp_hal::psram::PsramConfig;
 use esp_hal::psram::PsramMode;
@@ -16,7 +13,7 @@ pub use power::*;
 
 /// The M5CoreS3 by M5Stack: an ESP32-S3 with 16 MB of flash and 8 MB of quad
 /// PSRAM, a 320 by 240 ILI9342 on SPI under an [`Ft6336u`] touch controller,
-/// and the [`CoreS3Power`] chips holding its rails, resets and backlight.
+/// and the [`M5CoreS3Power`] chips holding its rails, resets and backlight.
 ///
 /// Its entity is its display, the surface of every document beneath it, so
 /// `<M5CoreS3><HttpServer ..></M5CoreS3>` shows each scene pushed to that
@@ -54,11 +51,13 @@ impl M5CoreS3 {
 		scl: 11,
 		frequency_hz: 400_000,
 	};
+}
 
+impl DisplayBoard for M5CoreS3 {
 	/// The display, landscape, at 40 MHz on SCK G36, MOSI G37, CS G3 and DC
-	/// G35, its reset and backlight held by [`CoreS3Power`], which says which
+	/// G35, its reset and backlight held by [`M5CoreS3Power`], which says which
 	/// ILI9342 it is.
-	pub fn display() -> SpiPixelDisplay {
+	fn display() -> SpiPixelDisplay {
 		SpiPixelDisplay {
 			model: PixelDisplayModel::Ili9342C,
 			size: UVec2::new(320, 240),
@@ -77,55 +76,20 @@ impl M5CoreS3 {
 		}
 	}
 
-	/// The board's default rules, set on its display: a page longer than it
-	/// scrolls.
-	pub fn rules() -> RuleSet {
-		RuleSet::default().with_rule(
-			Rule::new()
-				.with_selector(Selector::class(classes::PAGE))
-				.with_origin(RuleOrigin::UserAgent)
-				.with_value(properties::OverflowYProp, Overflow::Auto),
-		)
-	}
-
-	/// Gives `core` its parts: the display and the board's rules on the
-	/// entity itself, its bus a child holding the power and touch chips.
+	/// Gives `core` its finger, its bus a child holding the power and touch
+	/// chips.
 	fn assemble(world: &mut World, core: Entity) {
-		let display = Self::display();
-		let size = display.size;
-		world.entity_mut(core).insert((
-			display,
-			PixelBuffer::new(size, PixelFormat::Rgb565),
-			SurfaceRef(core),
-			Self::rules(),
-			RevealClaims,
-			Finger::default(),
-			// the page's rules reach an element, its overflow among them
-			Element::new("body"),
-			Classes::new([classes::PAGE]),
-		));
+		world.entity_mut(core).insert(Finger::default());
 		world.spawn((
 			Name::new("i2c bus"),
 			Self::BUS,
 			ChildOf(core),
 			children![
-				(Name::new("power chips"), CoreS3Power { display: core }),
+				(Name::new("power chips"), M5CoreS3Power { display: core }),
 				(Name::new("touch controller"), Ft6336u { surface: core }),
 			],
 		));
 	}
-}
-
-/// Observer: assembles each [`M5CoreS3`] added outside an [`Inert`] tree, ie a
-/// load check, which claims no hardware.
-fn assemble_core(ev: On<Add<M5CoreS3>>, mut commands: Commands) {
-	let core = ev.entity;
-	// asked once the command applies, so the tree is whole
-	commands.queue(move |world: &mut World| {
-		if !Inert::holds(world, core) {
-			M5CoreS3::assemble(world, core);
-		}
-	});
 }
 
 /// The M5CoreS3's drivers: [`TouchPlugin`] and its bus, the power up before
@@ -135,22 +99,20 @@ pub struct M5CoreS3Plugin;
 
 impl Plugin for M5CoreS3Plugin {
 	fn build(&self, app: &mut App) {
-		app.add_plugins(TouchPlugin)
-			// a page moves when a finger, a request or a timer moves it
-			.insert_resource(FramePace::Reactive(Duration::from_millis(100)))
-			.register_type::<M5CoreS3>()
-			.add_observer(assemble_core)
-			.add_systems(
-				PreUpdate,
-				// `TouchPlugin` brings the display up between them
-				(
-					(attach_i2c_buses, power_up)
-						.chain()
-						.before(attach_pixel_displays)
-						.before(attach_touch_controllers),
-					light_backlights.after(attach_pixel_displays),
-				),
-			);
+		app.add_plugins((
+			TouchPlugin,
+			DisplayBoardPlugin::<M5CoreS3>::default(),
+		))
+		.add_systems(
+			PreUpdate,
+			// `TouchPlugin` brings the display up between them
+			(
+				power_up
+					.before(attach_pixel_displays)
+					.before(attach_touch_controllers),
+				light_backlights.after(attach_pixel_displays),
+			),
+		);
 	}
 }
 
@@ -189,12 +151,13 @@ mod test {
 		let (mut app, core) = board::<M5CoreS3>(M5CoreS3Plugin);
 		let model = app.world().get::<SpiPixelDisplay>(core).unwrap().model;
 		info!("the display is an {model:?}");
-		let bus = *app
-			.world_mut()
-			.query::<&I2cDriver>()
-			.single(app.world())
-			.unwrap();
-		CoreS3Power::is_lit(bus).unwrap().xpect_true();
+		app.world_mut()
+			.with_state::<(I2cBuses, Query<&ChildOf, With<M5CoreS3Power>>), _>(
+				|(mut buses, chips)| buses.driver(chips.single()?),
+			)
+			.and_then(M5CoreS3Power::is_lit)
+			.unwrap()
+			.xpect_true();
 		app.world()
 			.get::<Finger>(core)
 			.unwrap()
@@ -211,11 +174,15 @@ mod test {
 		show_counter(&mut app, core);
 		let still = still_frame(&mut app);
 		info!("a still frame: {empty:?} empty, {still:?} showing the counter");
-		// the page is longer than the display, so up it goes
-		let [from, to] = [200, 20].map(|y| IVec2::new(160, y));
+		// the page is longer than the display and no wider, so a finger's slant
+		// takes it up and never across
+		let [from, to] = [IVec2::new(200, 200), IVec2::new(120, 20)];
 		finger(&mut app, core, &[from, from - IVec2::Y * 12, to]);
 		settle(&mut app);
-		(scrolled(&app, core).y > 0).xpect_true();
+		let offset = scrolled(&app, core);
+		info!("a slanted finger scrolled the page by {offset}");
+		(offset.y > 0).xpect_true();
+		offset.x.xpect_eq(0);
 		in_view(&mut app, core).xpect_eq(vec![true; 3]);
 
 		for name in ["the first tap", "the second", "the third"] {

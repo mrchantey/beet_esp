@@ -6,9 +6,9 @@ mod esp32_s3_devkit;
 pub use esp32_s3_devkit::*;
 mod hardware;
 pub use hardware::*;
-#[cfg(feature = "touch")]
+#[cfg(feature = "i2c_bus")]
 mod i2c_bus;
-#[cfg(feature = "touch")]
+#[cfg(feature = "i2c_bus")]
 pub use i2c_bus::*;
 #[cfg(feature = "m5_core_s3")]
 mod m5_core_s3;

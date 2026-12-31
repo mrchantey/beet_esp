@@ -80,6 +80,18 @@ forwards the rest to the device route it fires.
      by path while checked out beside it -->
 <Package name="beet-esp" version="0.1.0">
 	<Export path="box.bsx"/>
+	<!-- each firmware, by the board it is built for, holding exactly the
+	     cargo features written here. The boards take scenes pushed to them, so
+	     what one accepts is declared and a scene naming anything else is
+	     refused, where a runtime of known documents has its features derived.
+	     `scripts/board.sh` builds from these. -->
+	<Runtime name="alvik" platform="esp32-s3" features=["default", "alvik", "mdns", "secure", "sockets"]/>
+	<Runtime name="devkit" platform="esp32-s3" features=["default"]/>
+	<!-- 8 MB of flash, so what a document on its display names and no more,
+	     held under its app partition so a feature it gains has room to land -->
+	<Runtime name="m5-stick-s3" platform="esp32-s3" features=["m5_stick_s3", "scene_server", "quickjs", "flash_store"] size_budget_kib=7812/>
+	<Runtime name="m5-core-s3" platform="esp32-s3" features=["m5_core_s3", "scene_server", "quickjs"]/>
+	<Runtime name="proxy-box" platform="esp32-s3" features=["default", "proxy"]/>
 </Package>
 <CliServer {(CallOnReady, RejectUnknownParams)}>
 <Router {HelpHandler}>
@@ -87,6 +99,8 @@ forwards the rest to the device route it fires.
 	<Route path="secrets" bx:cfg="feature:vault"><SecretsRoutes/></Route>
 	<!-- `beet check .`: this entry loads, and every document beside it compiles -->
 	<Route path="check" {Check}/>
+	<!-- the firmwares declared above, as json: `beet runtimes . --name=devkit` -->
+	<Route path="runtimes" {Runtimes}/>
 	<Route path="load" {SceneLoad}/>
 	<Route path="run" {SceneRun}/>
 	<Route path="dump" {SceneDump}/>

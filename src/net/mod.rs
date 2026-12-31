@@ -192,10 +192,10 @@ struct WifiConfig {
 	access_point: Option<access_point::AccessPoint>,
 }
 
-/// smoltcp sockets on the station stack: DHCP, DNS, the client, a server's
-/// accept loop, mDNS and a WebSocket each hold one, and a proxy box dials one
-/// per tunnel. Allocated on the heap (PSRAM), so the headroom is cheap.
-const STATION_SOCKETS: usize = 24;
+/// smoltcp sockets on the station stack: DHCP, DNS, the client, mDNS and a
+/// WebSocket each hold one, a server its six listeners, and a proxy box dials
+/// one per tunnel. Allocated on the heap (PSRAM), so the headroom is cheap.
+const STATION_SOCKETS: usize = 32;
 
 /// Claim the `WIFI` peripheral, configure the radio from the board's secrets,
 /// start the network tasks, and spawn the client driver. Exclusive so it can

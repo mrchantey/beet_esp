@@ -6,13 +6,14 @@ mod button;
 pub use button::*;
 #[cfg(all(test, feature = "scene_server", feature = "quickjs"))]
 pub(crate) mod counter_test;
+mod display_board;
 mod pixel_display;
 mod pixel_display_model;
 #[cfg(feature = "touch")]
 mod touch;
-use crate::esp32_utils::frame_pace::wake_runner;
 use beet::prelude::material::MaterialStylePlugin;
 use beet::prelude::*;
+pub use display_board::*;
 pub use pixel_display::*;
 pub use pixel_display_model::*;
 #[cfg(feature = "touch")]
@@ -45,20 +46,12 @@ impl Plugin for SurfacePlugin {
 				.after(attach_gpio_buttons)
 				.before(async_world_sync_point::<BeetAsyncSyncPoint>),
 		)
-		.add_systems(PostParseTree, flush_pixel_displays.after(PixelRenderSet))
-		.add_systems(Last, run_transitions);
+		.add_systems(PostParseTree, flush_pixel_displays.after(PixelRenderSet));
 		#[cfg(feature = "scripting")]
 		app.install_types::<ClickScriptPlugin>();
 		// building an engine is a third of what a press takes
 		#[cfg(feature = "quickjs")]
 		app.install_types::<SpareEnginePlugin>();
-	}
-}
-
-/// Keeps a reactive runner's frames coming while a style is still moving.
-fn run_transitions(transitions: Query<&VisualTransition>) {
-	if transitions.iter().any(VisualTransition::is_animating) {
-		wake_runner();
 	}
 }
 

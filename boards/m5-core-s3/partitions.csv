@@ -2,9 +2,11 @@
 # firmware built for it and flashed by `scripts/probe-run.sh` and the board
 # verbs. Its 16 MB flash is laid out as the ESP32-S3 DevKit's: `secrets`
 # (`esp32_utils::flash_secrets`) alone in the last 64 KiB block, which an app
-# flash never erases.
+# flash never erases, and `store` (`flash_store`) below it in blocks of its own.
+# A board flashed with the store moved or resized loses what it stored.
 # Name,   Type, SubType,   Offset,   Size
 nvs,      data, nvs,       0x9000,   0x4000,
 phy_init, data, phy,       0xf000,   0x1000,
-factory,  app,  factory,   0x10000,  0xfe0000,
+factory,  app,  factory,   0x10000,  0xee0000,
+store,    data, undefined, 0xef0000, 0x100000,
 secrets,  data, undefined, 0xff0000, 0x10000,

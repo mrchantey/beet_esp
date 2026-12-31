@@ -142,14 +142,14 @@ impl Drop for StopOnDrop {
 }
 
 /// beet's proxy backend hook (see [`ProxyServer::set_backend`]): resolve the
-/// entity's [`ForwardProxy`], wait for both stacks, then serve on an embassy
+/// entity's [`ForwardProxy`], then serve it between both stacks on an embassy
 /// task until `shutdown` resolves or the facet drops this future.
 fn start_esp_proxy(
 	entity: AsyncEntity,
 	shutdown: OnceValueRx<()>,
 ) -> LocalBoxedFuture<'static, Result> {
 	Box::pin(async move {
-		let mut proxy = ProxyServer::forward_proxy(&entity).await?;
+		let proxy = ProxyServer::forward_proxy(&entity).await?;
 		let (host, port) = entity
 			.get::<ProxyServer, _>(|server| {
 				(
@@ -161,46 +161,41 @@ fn start_esp_proxy(
 		let stop: Arc<Signal<CriticalSectionRawMutex, ()>> =
 			Arc::new(Signal::new());
 		let _stop_on_drop = StopOnDrop(stop.clone());
-		// The facet may start before `start_wifi` publishes both stacks, so
-		// poll a frame at a time, spawning from inside the world's window, on
-		// the embassy thread, where the stacks and spawner may be touched. A
-		// window without them hands the proxy back for the next.
-		loop {
-			let stop = stop.clone();
-			let unstarted = entity
-				.world()
-				.with(move |world: &mut World| {
-					let (Some(access_point), Some(station)) = (
-						world.get_non_send::<AccessPointStack>().copied(),
-						world.get_non_send::<Stack<'static>>().copied(),
-					) else {
-						return Some(proxy);
-					};
-					let spawner = *world.non_send::<Spawner>();
-					spawn_driver(spawner, async move {
-						let listener = EmbassyTcpListener::new(
-							spawner,
-							access_point.stack(),
-							Some(host),
-							port,
-						)
-						.with_buffers(ACCESS_POINT_BUFFERS);
-						let dialer = EmbassyTcpDialer::new(spawner, station)
-							.with_buffers(STATION_BUFFERS);
-						// listening before the station is up, so a dial before
-						// the uplink answers `502` rather than nothing at all
-						info!("proxy listening on {host}:{port}");
-						select(proxy.serve(&listener, &dialer), stop.wait())
-							.await;
-						info!("proxy on {host}:{port} stopped");
-					});
-					None
-				})
-				.await;
-			match unstarted {
-				Some(returned) => proxy = returned,
-				None => break,
-			}
+		// `start_wifi` publishes both stacks in `Startup`, ahead of the first
+		// sync point there is to look from, so a box without them has no network
+		// and never will. The proxy spawns inside the world's window, on the
+		// embassy thread, where the stacks and spawner may be touched.
+		let started = entity
+			.world()
+			.with(move |world: &mut World| {
+				let (Some(access_point), Some(station)) = (
+					world.get_non_send::<AccessPointStack>().copied(),
+					world.get_non_send::<Stack<'static>>().copied(),
+				) else {
+					return false;
+				};
+				let spawner = *world.non_send::<Spawner>();
+				spawn_driver(spawner, async move {
+					let listener = EmbassyTcpListener::new(
+						spawner,
+						access_point.stack(),
+						Some(host),
+						port,
+					)
+					.with_buffers(ACCESS_POINT_BUFFERS);
+					let dialer = EmbassyTcpDialer::new(spawner, station)
+						.with_buffers(STATION_BUFFERS);
+					// listening before the station is up, so a dial before
+					// the uplink answers `502` rather than nothing at all
+					info!("proxy listening on {host}:{port}");
+					select(proxy.serve(&listener, &dialer), stop.wait()).await;
+					info!("proxy on {host}:{port} stopped");
+				});
+				true
+			})
+			.await;
+		if !started {
+			bevybail!("no network, so no proxy is served on {host}:{port}");
 		}
 		entity
 			.insert(Listening(StreamAddr::from(SocketAddr::new(

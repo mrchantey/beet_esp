@@ -11,7 +11,8 @@
 #   board.sh flash <bin> [board] [--execute]
 #                                         build, then flash bootloader, table and app
 #   board.sh monitor <bin>                stream a running firmware's RTT log
-#   board.sh test <board>                 run the on-device tests as its firmware is built
+#   board.sh test <board>                 run its firmware's on-device tests
+#   board.sh check-test <board>           build them as a step of a suite, refusing a warning
 #
 # The secrets come from the launch's environment, where `main.bsx`'s
 # `<Secrets/>` loads `secrets.toml`'s records, and reach the board alone: the
@@ -31,6 +32,7 @@
 #
 # The boards the scene server, `beet_esp`, is built for: `alvik`, `m5-stick-s3`,
 # `m5-core-s3` and `devkit`, a bare ESP32-S3. The proxy box is built for one.
+# Each is a `<Runtime/>` in `main.bsx`, which declares its features and budget.
 #
 # With more than one probe connected, name the board with probe-rs's own
 # `PROBE_RS_PROBE=<VID:PID:serial>`, from `probe-rs list`.
@@ -202,35 +204,39 @@ serial_port() {
 	printf '%s' "$port"
 }
 
-# the features firmware binary $1 builds with for board $2
-features() {
+# the runtime `main.bsx` declares for firmware binary $1 and board $2, as json:
+# the one place a firmware's features and size budget are written
+declared() {
+	local name
 	case $1:${2:-} in
-	proxy-box:) echo "--features proxy" ;;
-	beet_esp:alvik) echo "--features alvik,mdns,secure,sockets" ;;
-	# 8 MB of flash, so what a document on its display names and no more
-	beet_esp:m5-stick-s3) echo "--no-default-features --features m5_stick_s3,scene_server,quickjs,flash_store" ;;
-	beet_esp:m5-core-s3) echo "--no-default-features --features m5_core_s3,scene_server,quickjs" ;;
-	beet_esp:devkit) echo "" ;;
+	proxy-box:) name=proxy-box ;;
 	proxy-box:*) die "\`proxy-box\` is built for one board, name none" ;;
-	beet_esp:*) die "unknown board \`${2:-}\`: alvik, m5-stick-s3, m5-core-s3 or devkit" ;;
+	beet_esp:?*) name=$2 ;;
+	beet_esp:) die "name a board: alvik, m5-stick-s3, m5-core-s3 or devkit" ;;
 	*) die "unknown firmware \`$1\`: proxy-box or beet_esp" ;;
 	esac
+	just beet runtimes . --name="$name" | jq -ce '.[0]' ||
+		die "\`main.bsx\` declares no firmware \`$name\`"
 }
 
-# the cargo config board $1 builds with. The stick's 8 MB flash holds its
-# firmware only when built for size, std's own code included, its frames slower
-# for it. Its heap allocates in constant time, `TLSF`, where the default walks
-# every gap from the heap's start, each a read of PSRAM, which was most of a
-# frame. That takes 12.6 KB of internal SRAM from the main task's stack, so a
-# board has it once its deepest stack is known to fit (`stack: peak`, which
-# `HealthPlugin` logs).
+# the cargo arguments the firmware declared as $1 builds with
+features() {
+	printf -- '--no-default-features --features %s' "$(jq -r '.features | join(",")' <<<"$1")"
+}
+
+# the cargo config the firmware declared as $1 builds with. Its heap allocates in
+# constant time, `TLSF`, where the default walks every gap from the heap's
+# start, each a read of PSRAM, which was most of a frame. That takes 12.6 KB of
+# internal SRAM from the main task's stack, so a firmware has it once its
+# deepest stack is known to fit (`stack: peak`, which `HealthPlugin` logs), which
+# the Alvik's is not. The stick's 8 MB flash holds its firmware only when built
+# for size, std's own code included, its frames slower for it.
 profile() {
-	case ${1:-} in
-	m5-core-s3) echo "--config env.ESP_ALLOC_CONFIG_HEAP_ALGORITHM=\"TLSF\"" ;;
-	m5-stick-s3)
-		echo "--config profile.release.opt-level=\"z\" --config unstable.build-std-features=[\"optimize_for_size\"] --config env.ESP_ALLOC_CONFIG_HEAP_ALGORITHM=\"TLSF\""
-		;;
-	esac
+	local name
+	name=$(jq -r .name <<<"$1")
+	[[ $name == alvik ]] || printf -- '--config env.ESP_ALLOC_CONFIG_HEAP_ALGORITHM="TLSF" '
+	[[ $name != m5-stick-s3 ]] ||
+		printf -- '--config profile.release.opt-level="z" --config unstable.build-std-features=["optimize_for_size"]'
 }
 
 elf() {
@@ -238,52 +244,85 @@ elf() {
 }
 
 build() {
-	local bin=${1:?bin} features
-	features=$(features "$bin" "${2:-}")
+	local bin=${1:?bin} runtime features
+	runtime=$(declared "$bin" "${2:-}")
+	features=$(features "$runtime")
 	. ./esp-env.sh
 	# a shared machine queues its builds
 	local cargo=cargo
 	command -v cargo-queue >/dev/null && cargo=cargo-queue
 	# shellcheck disable=SC2086
-	$cargo build --release --bin "$bin" $features $(profile "${2:-}")
-	check_size "$bin" "${2:-}"
+	$cargo build --release --bin "$bin" $features $(profile "$runtime")
+	check_size "$bin" "$runtime"
 }
 
 # `build` as a step of a suite: in the turn the suite was given, never queuing
 # again behind other builds, and refusing a warning
 check() {
-	local bin=${1:?bin} features log
-	features=$(features "$bin" "${2:-}")
+	local bin=${1:?bin} runtime features log
+	runtime=$(declared "$bin" "${2:-}")
+	features=$(features "$runtime")
 	. ./esp-env.sh
 	# shellcheck disable=SC2086
-	log=$(cargo build --release --bin "$bin" $features $(profile "${2:-}") 2>&1) || die "$log"
+	log=$(cargo build --release --bin "$bin" $features $(profile "$runtime") 2>&1) || die "$log"
 	! grep -qE '^(warning|error)' <<<"$log" || die "$log"
-	check_size "$bin" "${2:-}"
+	check_size "$bin" "$runtime"
 }
 
-# the on-device tests of board $1's firmware, built as it ships
+# the cargo arguments of the on-device tests of board $1's firmware, built with
+# its features and profile, a line for each image they take
+test_args() {
+	local board=${1:?board} runtime features profile
+	runtime=$(declared beet_esp "$board")
+	features=$(features "$runtime")
+	profile=$(profile "$runtime")
+	# the harness leaves the stick's image no room beside its store, so the
+	# store's tests are an image of their own, over the layout it ships with and
+	# last, so the board is left with it
+	if [[ $board == m5-stick-s3 ]]; then
+		echo "--release -p beet_esp --lib ${features/,flash_store/} $profile"
+		features='--no-default-features --features m5_stick_s3,flash_store'
+	fi
+	echo "--release -p beet_esp --lib $features $profile"
+}
+
+# the on-device tests of board $1's firmware
 test_board() {
-	local board=${1:?board} args
-	local features
-	features=$(features beet_esp "$board")
-	# the harness leaves the stick no room for a store, whose tests the DevKit runs
-	[[ $board != m5-stick-s3 ]] || features=${features/,flash_store/}
-	args="--release -p beet_esp --lib $features $(profile "$board")"
+	local images args
+	args=$(test_args "$@")
+	mapfile -t images <<<"$args"
 	. ./esp-env.sh
 	require_probe
 	local cargo=cargo
 	command -v cargo-queue >/dev/null && cargo=cargo-queue
-	# built in its turn, then run outside the queue
-	# shellcheck disable=SC2086
-	$cargo test $args --no-run
-	# shellcheck disable=SC2086
-	cargo test $args
+	for args in "${images[@]}"; do
+		# built in its turn, then run outside the queue
+		# shellcheck disable=SC2086
+		$cargo test $args --no-run
+		# shellcheck disable=SC2086
+		cargo test $args
+	done
+}
+
+# `test` built and not run, as a step of a suite: refusing a warning
+check_test() {
+	local images args log
+	args=$(test_args "$@")
+	mapfile -t images <<<"$args"
+	. ./esp-env.sh
+	for args in "${images[@]}"; do
+		# shellcheck disable=SC2086
+		log=$(cargo test $args --no-run 2>&1) || die "$log"
+		! grep -qE '^(warning|error)' <<<"$log" || die "$log"
+	done
 }
 
 # refuse a built firmware larger than the app partition of the layout it
-# carries, which a flash would find only at the board
+# carries, which a flash would find only at the board, or than the budget the
+# runtime declared as $2 gives it
 check_size() {
-	local bin=$1 board=${2:-} table offset size end=0 flash=1 image report
+	local bin=$1 name table offset size end=0 flash=1 image report
+	name=$(jq -r .name <<<"$2")
 	table=$(scripts/partition-table.sh "$(elf "$bin")")
 	# the smallest flash, in MB, holding every partition
 	while IFS=, read -r _ _ _ offset size _; do
@@ -295,23 +334,16 @@ check_size() {
 		--partition-table "$table" "$(elf "$bin")" "$image" 2>&1) || {
 		rm -f "$image"
 		echo "$report" >&2
-		die "\`$bin\`${board:+ for \`$board\`} does not fit its app partition: cut what it holds"
+		die "\`$name\` does not fit its app partition: cut what it holds"
 	}
 	rm -f "$image"
-	echo "\`$bin\`${board:+ for \`$board\`}: $(grep "^App/part" <<<"$report")"
 	local budget used
-	budget=$(budget "$board")
+	budget=$(jq '(.size_budget_kib // 0) * 1024' <<<"$2")
+	# the nightly reads this line, its budget with it
+	echo "\`$name\`: $(grep "^App/part" <<<"$report")$( ((budget == 0)) || LC_ALL=en_US.UTF-8 printf ", budget %'d" "$budget")"
 	used=$(sed -nE 's|^App/part[^0-9]*([0-9,]+)/.*|\1|p' <<<"$report" | tr -d ,)
-	[[ -z $budget ]] || ((used <= budget)) ||
-		die "\`$bin\` for \`$board\` is $used bytes, over its budget of $budget: cut what it holds"
-}
-
-# the most bytes board $1's firmware may be, for a board held under its
-# partition so a feature it gains has room to land
-budget() {
-	case $1 in
-	m5-stick-s3) echo 8000000 ;;
-	esac
+	((budget == 0 || used <= budget)) ||
+		die "\`$name\` is $used bytes, over its budget of $budget: cut what it holds"
 }
 
 flash() {
@@ -324,7 +356,7 @@ flash() {
 		*) board=$arg ;;
 		esac
 	done
-	features "$bin" "$board" >/dev/null
+	declared "$bin" "$board" >/dev/null
 	require_probe
 	echo "build \`$bin\`${board:+ for \`$board\`}, then write its bootloader, the flash layout it carries and the app to $(probe_name), keeping its secrets"
 	if [[ $execute != --execute ]]; then
@@ -354,5 +386,9 @@ test)
 	shift
 	test_board "$@"
 	;;
-*) die "usage: board.sh secrets <role> [--execute] | build <bin> [board] | check <bin> [board] | flash <bin> [board] [--execute] | monitor <bin> | test <board>" ;;
+check-test)
+	shift
+	check_test "$@"
+	;;
+*) die "usage: board.sh secrets <role> [--execute] | build <bin> [board] | check <bin> [board] | flash <bin> [board] [--execute] | monitor <bin> | test <board> | check-test <board>" ;;
 esac

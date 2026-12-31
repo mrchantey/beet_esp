@@ -16,10 +16,6 @@ pub mod heap_usage;
 #[cfg(feature = "device")]
 pub mod mem;
 
-// only a device runs frames, and the host tests when they are due
-#[cfg(any(test, feature = "device"))]
-pub mod pacer;
-
 #[cfg(all(feature = "device", feature = "action"))]
 pub mod async_utils;
 #[cfg(feature = "clock")]

@@ -36,9 +36,6 @@ CC_xtensa_esp32s3_none_elf = "xtensa-esp32s3-elf-gcc"
 # `int32_t*` calls are width-safe; GCC 14+ promotes the mismatch to an error, so
 # demote it (and the related int-conversion) back to a warning.
 # `-mlongcalls`: esp code is linked far apart, so C calls need the long-call
-# sequence or the linker rejects out-of-range `call8` relocations. The `-Wno-*`
-# demote the int32_t-is-long pointer mismatch (width-safe here) from error.
-# `-mlongcalls`: esp code is linked far apart, so C calls need the long-call
 # sequence or the linker rejects out-of-range `call8` relocations.
 # `-D__STDC_NO_ATOMICS__`: drop QuickJS's `Atomics`/`SharedArrayBuffer` support,
 # which otherwise pulls pthreads + 64-bit `__atomic_*` builtins absent here.

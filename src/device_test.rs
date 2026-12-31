@@ -21,12 +21,17 @@ use crate::esp32_plugin::Esp32Plugin;
 use crate::esp32_utils::async_bridge::spawn_driver;
 use crate::esp32_utils::mem::Reserve;
 use crate::esp32_utils::mem::init_esp;
+use alloc::sync::Arc;
 use beet::prelude::*;
 use beet::testing::TestPlugin;
 use beet::testing::TestRunnerConfig;
 use beet::testing::embedded_tests;
 use beet::testing::tests_bundle;
 use core::fmt::Write;
+use embassy_executor::Spawner;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::once_lock::OnceLock;
+use embassy_sync::signal::Signal;
 use embassy_time::Duration;
 use embassy_time::Timer;
 use esp_rtos::embassy::Executor;
@@ -62,6 +67,35 @@ fn main() -> ! {
 	unreachable!("the test runner reports via semihosting and never returns")
 }
 
+/// The executor the suite's app is ticked on, which only the server's tests ask
+/// for.
+#[cfg_attr(not(all(feature = "wifi", feature = "action")), allow(dead_code))]
+struct TestSpawner(Spawner);
+
+// SAFETY: the test binary runs on one core, its bevy runner and every test
+// future polled inside the single embassy task that ticks the app, so the
+// spawner is never touched from two threads.
+unsafe impl Send for TestSpawner {}
+unsafe impl Sync for TestSpawner {}
+
+static SPAWNER: OnceLock<TestSpawner> = OnceLock::new();
+
+/// Run `func`'s future on the embassy executor and await its output, for what
+/// a test future can't drive itself, ie a socket or an embassy timer.
+#[cfg_attr(not(all(feature = "wifi", feature = "action")), allow(dead_code))]
+pub(crate) async fn on_embassy<T, Fut>(func: impl FnOnce(Spawner) -> Fut) -> T
+where
+	T: 'static + Send,
+	Fut: 'static + Future<Output = T>,
+{
+	let spawner = SPAWNER.get().await.0;
+	let done = Arc::new(Signal::<CriticalSectionRawMutex, T>::new());
+	let sender = done.clone();
+	let fut = func(spawner);
+	spawn_driver(spawner, async move { sender.signal(fut.await) });
+	done.wait().await
+}
+
 /// How long the schedule sleeps between ticks while async tests run.
 const FRAME: Duration = Duration::from_millis(5);
 
@@ -77,6 +111,7 @@ fn esp_test_runner(mut app: App) -> AppExit {
 	let executor = EXECUTOR.init(Executor::new());
 	executor.run(move |spawner| {
 		app.insert_non_send(spawner);
+		SPAWNER.init(TestSpawner(spawner)).ok();
 		spawn_driver(spawner, async move {
 			loop {
 				app.update();

@@ -16,12 +16,12 @@ use esp_hal::delay::Delay;
 /// supply until the AXP2101 powers the board off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component)]
-pub struct CoreS3Power {
+pub struct M5CoreS3Power {
 	/// The entity of the [`SpiPixelDisplay`] it powers.
 	pub display: Entity,
 }
 
-impl CoreS3Power {
+impl M5CoreS3Power {
 	/// The AXP2101's address, and its chip id's register and value.
 	const AXP2101: (u8, u8, u8) = (0x34, 0x03, 0x4A);
 	/// The AW9523B's, likewise.
@@ -91,29 +91,30 @@ impl CoreS3Power {
 	}
 }
 
-/// Powers each [`CoreS3Power`] added, then asks its display which controller
+/// Powers each [`M5CoreS3Power`] added, then asks its display which controller
 /// it has, since boards ship with either ILI9342.
 pub fn power_up(
-	added: Query<(&ChildOf, &CoreS3Power), Added<CoreS3Power>>,
-	buses: Query<&I2cDriver>,
+	added: Query<(&ChildOf, &M5CoreS3Power), Added<M5CoreS3Power>>,
+	mut buses: I2cBuses,
 	mut displays: Query<&mut SpiPixelDisplay>,
 ) -> Result {
 	for (bus, power) in added.iter() {
-		CoreS3Power::raise_rails(*buses.get(bus.parent())?)?;
-		CoreS3Power::reset_display(*buses.get(bus.parent())?)?;
+		let bus = buses.driver(bus)?;
+		M5CoreS3Power::raise_rails(bus)?;
+		M5CoreS3Power::reset_display(bus)?;
 		let mut display = displays.get_mut(power.display)?;
 		display.model = identify_ili9342(display.pins)?;
 	}
 	OK
 }
 
-/// Lights the backlight of each [`CoreS3Power`] added, its display cleared.
+/// Lights the backlight of each [`M5CoreS3Power`] added, its display cleared.
 pub fn light_backlights(
-	added: Query<&ChildOf, Added<CoreS3Power>>,
-	buses: Query<&I2cDriver>,
+	added: Query<&ChildOf, Added<M5CoreS3Power>>,
+	mut buses: I2cBuses,
 ) -> Result {
 	for bus in added.iter() {
-		CoreS3Power::light(*buses.get(bus.parent())?)?;
+		M5CoreS3Power::light(buses.driver(bus)?)?;
 	}
 	OK
 }

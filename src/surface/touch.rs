@@ -2,6 +2,7 @@
 //! interrupt, so no tap is lost to a frame that ran long, and told to its
 //! surface each change in order as a [`Touch`], which its [`Finger`] makes a
 //! tap or a scroll of.
+use crate::board::I2cBuses;
 use crate::board::I2cDriver;
 use crate::esp32_utils::frame_pace::wake_runner;
 use alloc::collections::VecDeque;
@@ -164,15 +165,15 @@ fn read_glass() {
 	});
 }
 
-/// Has the timer read each [`Ft6336u`] added, its bus up.
+/// Has the timer read each [`Ft6336u`] added.
 pub fn attach_touch_controllers(
 	mut commands: Commands,
 	added: Query<(Entity, &ChildOf), Added<Ft6336u>>,
-	buses: Query<&I2cDriver>,
+	mut buses: I2cBuses,
 ) -> Result {
 	for (entity, bus) in added.iter() {
 		let glass = WatchedGlass {
-			driver: *buses.get(bus.parent())?,
+			driver: buses.driver(bus)?,
 			changes: default(),
 			error: None,
 		};
@@ -235,8 +236,6 @@ pub fn point_by_touch(
 	mut pointer: PointerWriter,
 ) -> Result {
 	let Touch { surface, position } = *ev.event();
-	// what it starts is a few frames' work
-	wake_runner();
 	let (mut finger, metrics) = fingers.get_mut(surface)?;
 	finger.touch(
 		surface,

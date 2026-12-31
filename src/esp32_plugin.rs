@@ -5,9 +5,10 @@
 //! are claimed from [`Hardware`](crate::board::Hardware).
 
 use crate::esp32_utils::async_bridge::spawn_driver;
+use crate::esp32_utils::frame_pace;
 use crate::esp32_utils::frame_pace::FramePace;
+#[cfg(feature = "action")]
 use crate::esp32_utils::frame_pace::wake_runner;
-use crate::esp32_utils::pacer::Pacer;
 use alloc::sync::Arc;
 use beet::prelude::*;
 use core::cell::RefCell;
@@ -235,8 +236,8 @@ async fn sleep_driver() {
 				let now = embassy_time::Instant::now();
 				pending.retain(|(deadline, signal)| match *deadline <= now {
 					true => {
+						// a sleeper is a task, whose waking brings the frame
 						signal.signal(());
-						wake_runner();
 						false
 					}
 					false => true,
@@ -260,11 +261,29 @@ fn esp_runner(mut app: App) -> AppExit {
 		app.insert_non_send(spawner);
 		// Generic tick: advance the schedule, then rest as its pace says.
 		spawn_driver(spawner, async move {
-			let mut pacer = Pacer::default();
+			#[cfg(feature = "action")]
+			let frames = {
+				let frames = app
+					.world()
+					.get_resource::<FrameWaker>()
+					.cloned()
+					.unwrap_or_default();
+				// a task or a request woken between frames ends the rest
+				frames.relay(wake_runner);
+				frames
+			};
 			loop {
+				// a wake before this update is answered by it
+				frame_pace::clear_wake();
+				#[cfg(feature = "action")]
+				frames.clear();
 				app.update();
+				#[cfg(feature = "action")]
+				let is_due = frames.take();
+				#[cfg(not(feature = "action"))]
+				let is_due = false;
 				let pace = *app.world().resource::<FramePace>();
-				pacer.next_frame(pace).await;
+				pace.next_frame(is_due).await;
 			}
 		});
 	})

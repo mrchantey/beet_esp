@@ -23,18 +23,14 @@
 
 use super::WifiPlugin;
 use super::tcp::EmbassyTcpDialer;
-use crate::esp32_utils::async_bridge::spawn_driver;
 use crate::esp32_utils::clock::ClockPlugin;
 use crate::esp32_utils::flash_secrets::BoardSecrets;
 use crate::utils::random::EspRng;
-use alloc::sync::Arc;
 use beet::prelude::*;
 use core::net::Ipv4Addr;
 use embassy_executor::Spawner;
 use embassy_net::Stack;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::once_lock::OnceLock;
-use embassy_sync::signal::Signal;
 use embedded_tls::Aes128GcmSha256;
 use embedded_tls::TlsConfig;
 use embedded_tls::TlsConnection;
@@ -129,13 +125,11 @@ where
 	Fut: 'static + Future<Output = T>,
 {
 	let network = NETWORK.get().await;
-	let done = Arc::new(Signal::<CriticalSectionRawMutex, T>::new());
-	let sender = done.clone();
-	spawn_driver(network.spawner, async move {
+	crate::device_test::on_embassy(|_| async move {
 		network.stack.wait_config_up().await;
-		sender.signal(func(network).await);
-	});
-	done.wait().await
+		func(network).await
+	})
+	.await
 }
 
 /// A dialer through the box's proxy, as `password`.

@@ -1,10 +1,9 @@
 //! The M5StickS3, declared: its pins, flash, power chip, display and
 //! buttons, and the bindings it ships.
 mod pm1;
-use crate::esp32_utils::frame_pace::FramePace;
+use crate::board::*;
 use crate::surface::*;
 use beet::exports::bevy::math::UVec2;
-use beet::prelude::material::classes;
 use beet::prelude::*;
 use esp_hal::psram::FlashFreq;
 use esp_hal::psram::PsramConfig;
@@ -21,7 +20,7 @@ pub use pm1::*;
 /// Its entity is its display, the surface of every document beneath it, so
 /// `<M5StickS3><HttpServer ..></M5StickS3>` shows each scene pushed to that
 /// server, its buttons the document's through the board's
-/// [bindings](Self::bindings). [`M5StickS3Plugin`] brings its parts up.
+/// [rules](DisplayBoard::rules). [`M5StickS3Plugin`] brings its parts up.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Component, Reflect)]
 #[reflect(Component, Default)]
 pub struct M5StickS3;
@@ -37,11 +36,14 @@ impl M5StickS3 {
 	#[cfg(not(feature = "flash_store"))]
 	pub const PARTITIONS: &'static [u8] =
 		include_bytes!("../../../boards/m5-stick-s3/partitions-storeless.csv");
-	/// The power chip, on I2C0 at SDA G47 and SCL G48, its GPIO2 the
-	/// display's rail.
-	pub const POWER_CHIP: M5Pm1 = M5Pm1 {
+	/// The bus its power chip and sensors share.
+	pub const BUS: I2cBus = I2cBus {
 		sda: 47,
 		scl: 48,
+		frequency_hz: 100_000,
+	};
+	/// The power chip, its GPIO2 the display's rail.
+	pub const POWER_CHIP: M5Pm1 = M5Pm1 {
 		display_rail: Some(2),
 	};
 	/// The pins the chip keeps for itself: 19 and 20 its USB-Serial-JTAG, the
@@ -68,10 +70,12 @@ impl M5StickS3 {
 	pub const BUTTON_B: &'static str = "ButtonB";
 	/// The power button's control.
 	pub const POWER: &'static str = "Power";
+}
 
+impl DisplayBoard for M5StickS3 {
 	/// The display, portrait, at 40 MHz on SCK G40, MOSI G39, CS G41, DC G45
 	/// and RST G21, its backlight on G38.
-	pub fn display() -> SpiPixelDisplay {
+	fn display() -> SpiPixelDisplay {
 		SpiPixelDisplay {
 			model: PixelDisplayModel::St7789,
 			size: UVec2::new(135, 240),
@@ -90,8 +94,7 @@ impl M5StickS3 {
 		}
 	}
 
-	/// The board's default bindings, the rule set on its display, so they
-	/// reach the documents it shows and no other surface's: the side button
+	/// The [`page_rules`] and the board's bindings: the side button
 	/// walks focus and the power button walks it back, the front button
 	/// activates the focused element through [`PrimaryInput`], and the side
 	/// button is [`SecondaryInput`], a document's second action winning it
@@ -99,21 +102,9 @@ impl M5StickS3 {
 	///
 	/// A page longer than the display scrolls to what they press, see
 	/// [`RevealClaims`], since none of them scrolls it.
-	pub fn bindings() -> RuleSet {
-		let mut rule_set = RuleSet::default()
-			.with_rule(
-				Rule::new()
-					.with_selector(Selector::class(classes::PAGE))
-					.with_origin(RuleOrigin::UserAgent)
-					.with_value(properties::OverflowYProp, Overflow::Auto),
-			)
-			.with_rule(
-				Rule::new()
-					.with_selector(Selector::state(ElementState::Focused))
-					.with_origin(RuleOrigin::UserAgent)
-					.with_token(Activate, PrimaryInput)
-					.expect("both tokens hold a binding"),
-			);
+	fn rules() -> RuleSet {
+		let mut rule_set =
+			page_rules().with_rule(PrimaryInput::activates_focused());
 		rule_set.default_rule_mut().push_declarations(
 			Rule::new()
 				.with_value(FocusNext, ControlBinding::new(Self::BUTTON_B))
@@ -127,23 +118,13 @@ impl M5StickS3 {
 		rule_set
 	}
 
-	/// Gives `stick` its parts: the display and the board's bindings on the
-	/// entity itself, the power chip and buttons as its children.
+	/// Gives `stick` its buttons, its bus a child holding the power chip.
 	fn assemble(world: &mut World, stick: Entity) {
-		let display = Self::display();
-		let size = display.size;
-		world.entity_mut(stick).insert((
-			display,
-			PixelBuffer::new(size, PixelFormat::Rgb565),
-			SurfaceRef(stick),
-			Self::bindings(),
-			RevealClaims,
-			// the page's rules reach an element, its overflow among them
-			Element::new("body"),
-			Classes::new([classes::PAGE]),
-		));
+		let bus = world
+			.spawn((Name::new("i2c bus"), Self::BUS, ChildOf(stick)))
+			.id();
 		let chip = world
-			.spawn((Name::new("power chip"), Self::POWER_CHIP, ChildOf(stick)))
+			.spawn((Name::new("power chip"), Self::POWER_CHIP, ChildOf(bus)))
 			.id();
 		world.spawn((
 			Name::new("power button"),
@@ -170,18 +151,6 @@ impl M5StickS3 {
 	}
 }
 
-/// Observer: assembles each [`M5StickS3`] added outside an [`Inert`] tree,
-/// ie a load check, which claims no hardware.
-fn assemble_stick(ev: On<Add<M5StickS3>>, mut commands: Commands) {
-	let stick = ev.entity;
-	// asked once the command applies, so the tree is whole
-	commands.queue(move |world: &mut World| {
-		if !Inert::holds(world, stick) {
-			M5StickS3::assemble(world, stick);
-		}
-	});
-}
-
 /// The M5StickS3's drivers: [`SurfacePlugin`], and its power chip brought up
 /// before its display and read each frame, for the [`M5StickS3`] an entry
 /// declares.
@@ -189,22 +158,18 @@ pub struct M5StickS3Plugin;
 
 impl Plugin for M5StickS3Plugin {
 	fn build(&self, app: &mut App) {
-		app.add_plugins(SurfacePlugin)
-			// a page moves when a button, a request or a timer moves it. The
-			// power button alone is read by the frame, its chip remembering a
-			// press for as long
-			.insert_resource(FramePace::Reactive(Duration::from_millis(100)))
-			.register_type::<M5StickS3>()
-			.add_observer(assemble_stick)
-			.add_systems(
-				PreUpdate,
-				(
-					attach_power_chips.before(attach_pixel_displays),
-					read_power_chips
-						.after(attach_power_chips)
-						.before(press_buttons),
-				),
-			);
+		app.add_plugins((
+			SurfacePlugin,
+			DisplayBoardPlugin::<M5StickS3>::default(),
+		))
+		.add_systems(
+			PreUpdate,
+			// read by the frame, the chip remembering a press for as long as
+			// one takes, and brought up before what it powers
+			drive_power_chips
+				.before(attach_pixel_displays)
+				.before(press_buttons),
+		);
 	}
 }
 
