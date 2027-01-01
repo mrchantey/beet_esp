@@ -22,6 +22,9 @@ beet_dir := justfile_directory() / ".." / "beet"
 # esp toolchain. Pinned to match `../beet` so both trees format identically; bump
 # the two together.
 fmt-toolchain := 'nightly-2026-07-02'
+# What builds the `beet` CLI: a shared machine queues its builds. A suite passes
+# `cargo=cargo`, building in the turn it was given.
+cargo := `command -v cargo-queue >/dev/null && echo cargo-queue || echo cargo`
 
 # List recipes.
 default:
@@ -44,10 +47,7 @@ beet *args:
 	# built in the beet checkout, since this directory's toolchain and
 	# `.cargo/config.toml` target the esp32, then run here so it discovers this
 	# entry and its `.env`
-	cargo=cargo
-	# a shared machine queues its builds
-	command -v cargo-queue >/dev/null && cargo=cargo-queue
-	(cd {{beet_dir}} && $cargo build -p beet-cli)
+	(cd {{beet_dir}} && {{cargo}} build -p beet-cli)
 	"${CARGO_TARGET_DIR:-{{beet_dir}}/target}/debug/beet" {{args}}
 
 # Format this crate and its macros with the pinned nightly. Never `cargo fmt`.
@@ -134,7 +134,7 @@ check-patches:
 # `main.bsx` and what it instances load under the `beet` CLI that runs them, and
 # every scene a host can compile does. All load on the board, in its `test`.
 check-documents:
-	just beet check .
+	just cargo=cargo beet check .
 
 # Each board's release firmware, held to the app partition it is flashed into.
 # Fails on the first error or warning.

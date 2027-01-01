@@ -51,6 +51,11 @@ readonly PROXY_USERNAME=kiosk
 readonly PROXY_REALM=proxy
 readonly CHIP=esp32s3
 
+# what builds: a shared machine queues its builds, and a step of a suite builds in
+# the turn the suite was given
+cargo=cargo
+command -v cargo-queue >/dev/null && cargo=cargo-queue
+
 die() {
 	echo "board: $*" >&2
 	exit 1
@@ -215,7 +220,7 @@ declared() {
 	beet_esp:) die "name a board: alvik, m5-stick-s3, m5-core-s3 or devkit" ;;
 	*) die "unknown firmware \`$1\`: proxy-box or beet_esp" ;;
 	esac
-	just beet runtimes . --name="$name" | jq -ce '.[0]' ||
+	just cargo="$cargo" beet runtimes . --name="$name" | jq -ce '.[0]' ||
 		die "\`main.bsx\` declares no firmware \`$name\`"
 }
 
@@ -248,9 +253,6 @@ build() {
 	runtime=$(declared "$bin" "${2:-}")
 	features=$(features "$runtime")
 	. ./esp-env.sh
-	# a shared machine queues its builds
-	local cargo=cargo
-	command -v cargo-queue >/dev/null && cargo=cargo-queue
 	# shellcheck disable=SC2086
 	$cargo build --release --bin "$bin" $features $(profile "$runtime")
 	check_size "$bin" "$runtime"
@@ -259,7 +261,7 @@ build() {
 # `build` as a step of a suite: in the turn the suite was given, never queuing
 # again behind other builds, and refusing a warning
 check() {
-	local bin=${1:?bin} runtime features log
+	local cargo=cargo bin=${1:?bin} runtime features log
 	runtime=$(declared "$bin" "${2:-}")
 	features=$(features "$runtime")
 	. ./esp-env.sh
@@ -293,8 +295,6 @@ test_board() {
 	mapfile -t images <<<"$args"
 	. ./esp-env.sh
 	require_probe
-	local cargo=cargo
-	command -v cargo-queue >/dev/null && cargo=cargo-queue
 	for args in "${images[@]}"; do
 		# built in its turn, then run outside the queue
 		# shellcheck disable=SC2086
@@ -306,7 +306,7 @@ test_board() {
 
 # `test` built and not run, as a step of a suite: refusing a warning
 check_test() {
-	local images args log
+	local cargo=cargo images args log
 	args=$(test_args "$@")
 	mapfile -t images <<<"$args"
 	. ./esp-env.sh
