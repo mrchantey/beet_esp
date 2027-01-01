@@ -145,7 +145,8 @@ mod test {
 	/// The board comes up whole: its chips answer as themselves, the display
 	/// says which controller it is and is lit, and no finger is on the glass.
 	/// A finger scrolls the page to the buttons, and each tap on one moves the
-	/// count, however many fall within a frame.
+	/// count, however many fall within a frame. A document declaring a field
+	/// shows too.
 	#[beet::test]
 	fn a_touch_moves_the_count() {
 		let (mut app, core) = board::<M5CoreS3>(M5CoreS3Plugin);
@@ -199,6 +200,35 @@ mod test {
 		}
 		settle(&mut app);
 		count(&mut app, core).0.xpect_eq("1");
+		shows_field_document(&mut app, core).xpect_true();
 		(still < empty + Duration::from_millis(10)).xpect_true();
+	}
+
+	/// A document declaring a field, and text beside it.
+	const FIELD: &str = r#"<StringField name="verb" default="counted"/>
+<p>Loaded</p>"#;
+
+	/// Shows [`FIELD`] on `board`, and whether its text is painted.
+	fn shows_field_document(app: &mut App, board: Entity) -> bool {
+		BeetSceneRoot::load(
+			app.world_mut(),
+			&MediaBytes::new_bsx(FIELD),
+			Some(board),
+		)
+		.unwrap();
+		settle(app);
+		let (values, spans) = (
+			&mut app.world_mut().query::<&Value>(),
+			&mut app.world_mut().query::<&InlineRects>(),
+		);
+		spans
+			.iter(app.world())
+			.flat_map(|spans| spans.0.iter())
+			.any(|(span, rect)| {
+				!rect.is_empty()
+					&& values
+						.get(app.world(), *span)
+						.is_ok_and(|value| value.to_string() == "Loaded")
+			})
 	}
 }

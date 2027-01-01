@@ -37,6 +37,10 @@ use embassy_time::Timer;
 use esp_rtos::embassy::Executor;
 use static_cell::StaticCell;
 
+// every test is a task, and `action` is what gives the app somewhere to run one
+#[cfg(not(feature = "action"))]
+compile_error!("the on-device tests need the `action` feature to start");
+
 // The esp-idf bootloader application descriptor, required to boot. Item-scope
 // linker static, so it sits beside `main` rather than inside it.
 crate::esp_app_desc!();

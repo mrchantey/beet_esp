@@ -283,7 +283,7 @@ test_args() {
 	# last, so the board is left with it
 	if [[ $board == m5-stick-s3 ]]; then
 		echo "--release -p beet_esp --lib ${features/,flash_store/} $profile"
-		features='--no-default-features --features m5_stick_s3,flash_store'
+		features='--no-default-features --features m5_stick_s3,flash_store,action'
 	fi
 	echo "--release -p beet_esp --lib $features $profile"
 }
