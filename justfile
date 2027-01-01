@@ -93,10 +93,14 @@ test-m5-stick-s3:
 test-m5-core-s3:
 	scripts/board.sh test m5-core-s3
 
-# What builds without a board beside the boards' own firmware (`check-firmware`):
-# the on-device test binary, the firmware variants the example scenes need, each
+# What compiles without a board beside the boards' own firmware (`check-firmware`):
+# the on-device tests, the firmware variants the example scenes need, each
 # example still Rust under exactly its `required-features`, and the host-compiled
-# scene types. Fails on the first error or warning.
+# scene types. Only the stick's tests are linked, a whole image taking minutes and
+# its flash having the least room. So a variant that fails only as it links, or
+# once a generic function is made for it, is found by building it. The checks are
+# in the release profile, whose build scripts the firmwares use too, so nothing
+# here compiles under `dev`'s debug assertions. Fails on the first error or warning.
 check-all:
 	#!/usr/bin/env bash
 	set -euo pipefail
@@ -106,22 +110,22 @@ check-all:
 		log=$(cargo "$@" 2>&1) || { echo "$log"; exit 1; }
 		if grep -qE '^(warning|error)' <<<"$log"; then echo "$log"; exit 1; fi
 	}
-	gate test -p beet_esp --lib --no-run
-	gate test -p beet_esp --lib --no-run --features alvik
-	gate test -p beet_esp --lib --no-run --features box_client
-	gate test -p beet_esp --lib --no-run --features proxy
+	gate check --release -p beet_esp --tests
+	gate check --release -p beet_esp --tests --features alvik
+	gate check --release -p beet_esp --tests --features box_client
+	gate check --release -p beet_esp --tests --features proxy
 	# the firmware variants the example scenes need
-	gate build --features alvik
-	gate build --features alvik,sockets
-	gate build --features mdns,sockets
+	gate check --release --features alvik
+	gate check --release --features alvik,sockets
+	gate check --release --features mdns,sockets
 	# the examples that stay Rust
-	gate build --no-default-features --features device,led --example led_scan
-	gate build --no-default-features --features ble --example bluetooth-client
-	gate build --no-default-features --features device,quickjs --example scripting_bench
+	gate check --release --no-default-features --features device,led --example led_scan
+	gate check --release --no-default-features --features ble --example bluetooth-client
+	gate check --release --no-default-features --features device,quickjs --example scripting_bench
 	scripts/board.sh check-test m5-stick-s3
 	scripts/board.sh check-test m5-core-s3
 	# every capability on each board with room for them
-	gate check --features m5_core_s3
+	gate check --release --features m5_core_s3
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features --features led,alvik,router
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features --features flash_store
 	gate check -p beet_esp --target x86_64-unknown-linux-gnu -Zbuild-std=std,panic_abort --no-default-features

@@ -12,7 +12,9 @@
 #                                         build, then flash bootloader, table and app
 #   board.sh monitor <bin>                stream a running firmware's RTT log
 #   board.sh test <board>                 run its firmware's on-device tests
-#   board.sh check-test <board>           build them as a step of a suite, refusing a warning
+#   board.sh check-test <board>           compile them as a step of a suite, refusing a
+#                                         warning, and link the stick's, refusing one
+#                                         over its app partition
 #
 # The secrets come from the launch's environment, where `main.bsx`'s
 # `<Secrets/>` loads `secrets.toml`'s records, and reach the board alone: the
@@ -255,7 +257,7 @@ build() {
 	. ./esp-env.sh
 	# shellcheck disable=SC2086
 	$cargo build --release --bin "$bin" $features $(profile "$runtime")
-	check_size "$bin" "$runtime"
+	check_size "$(elf "$bin")" "$runtime"
 }
 
 # `build` as a step of a suite: in the turn the suite was given, never queuing
@@ -268,7 +270,7 @@ check() {
 	# shellcheck disable=SC2086
 	log=$(cargo build --release --bin "$bin" $features $(profile "$runtime") 2>&1) || die "$log"
 	! grep -qE '^(warning|error)' <<<"$log" || die "$log"
-	check_size "$bin" "$runtime"
+	check_size "$(elf "$bin")" "$runtime"
 }
 
 # the cargo arguments of the on-device tests of board $1's firmware, built with
@@ -304,26 +306,30 @@ test_board() {
 	done
 }
 
-# `test` built and not run, as a step of a suite: refusing a warning
+# `test` compiled and not run, as a step of a suite: refusing a warning. The
+# stick's flash has the least room, so its images alone are linked and measured
 check_test() {
-	local cargo=cargo images args log
+	local cargo=cargo images args log command=(check --tests)
+	[[ ${1:-} != m5-stick-s3 ]] || command=(test --no-run)
 	args=$(test_args "$@")
 	mapfile -t images <<<"$args"
 	. ./esp-env.sh
 	for args in "${images[@]}"; do
 		# shellcheck disable=SC2086
-		log=$(cargo test $args --no-run 2>&1) || die "$log"
+		log=$(cargo "${command[@]}" $args 2>&1) || die "$log"
 		! grep -qE '^(warning|error)' <<<"$log" || die "$log"
+		[[ ${command[0]} == test ]] || continue
+		check_size "$(sed -nE 's/^ *Executable .*\((.*)\)$/\1/p' <<<"$log")" "$(jq -cn --arg name "$1 tests" '{name: $name}')"
 	done
 }
 
-# refuse a built firmware larger than the app partition of the layout it
+# refuse a built image, the elf $1, larger than the app partition of the layout it
 # carries, which a flash would find only at the board, or than the budget the
 # runtime declared as $2 gives it
 check_size() {
-	local bin=$1 name table offset size end=0 flash=1 image report
+	local elf=$1 name table offset size end=0 flash=1 image report
 	name=$(jq -r .name <<<"$2")
-	table=$(scripts/partition-table.sh "$(elf "$bin")")
+	table=$(scripts/partition-table.sh "$elf")
 	# the smallest flash, in MB, holding every partition
 	while IFS=, read -r _ _ _ offset size _; do
 		((end = offset + size > end ? offset + size : end))
@@ -331,7 +337,7 @@ check_size() {
 	while ((flash * 1024 * 1024 < end)); do ((flash *= 2)); done
 	image=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/board-image.XXXXXX")
 	report=$(espflash save-image --chip $CHIP --flash-size ${flash}mb \
-		--partition-table "$table" "$(elf "$bin")" "$image" 2>&1) || {
+		--partition-table "$table" "$elf" "$image" 2>&1) || {
 		rm -f "$image"
 		echo "$report" >&2
 		die "\`$name\` does not fit its app partition: cut what it holds"

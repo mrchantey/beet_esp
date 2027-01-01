@@ -114,7 +114,7 @@ Target, runner and `build-std` are configured in `.cargo/config.toml`.
 
 Format with `just fmt` (`just fmt --check` to verify), never bare `cargo fmt`. Unlike beet's recipe it passes `-p`, not `--all`, formatting only this crate and `macros`: `--all` would also reach `../beet`.
 
-`just test-all` builds every target without a board and fails on any warning, the suite run on main each night: each board's firmware as it ships (`check-firmware`), and the tests, variants and examples beside them (`check-all`). `just test` runs the on-device suite with a board attached, `just test-m5-stick-s3` the M5StickS3's and `just test-m5-core-s3` the M5CoreS3's.
+`just test-all` compiles every target without a board and fails on any warning, the suite run on main each night. Each board's firmware is linked as it ships (`check-firmware`), and the stick's tests with them. The other tests, the variants and the examples are only checked (`check-all`), so one that fails as it links is found by building it. `just test` runs the on-device suite with a board attached, `just test-m5-stick-s3` the M5StickS3's and `just test-m5-core-s3` the M5CoreS3's.
 
 A board is declared in `src/board/`: its parts as entities naming their pins, which each driver claims from `Hardware`, and its flash layout as `boards/<board>/partitions.csv`. A firmware is built for one board, its feature naming it (`board::TargetBoard`, the DevKit unless ie `m5_stick_s3`, `beet build --board=m5-stick-s3`), and carries that board's layout, which `cargo run`, `cargo test` (`scripts/probe-run.sh`, the cargo runner) and `scripts/board.sh` flash it with (`scripts/partition-table.sh`), so no flash names a board. A role's secrets are written where the table the board was flashed with puts them.
 
