@@ -31,7 +31,6 @@
 		".claude",
 		".github",
 		".vscode",
-		"CLAUDE.md",
 		".clippy.toml",
 		// "agent/reference*"
 	],

@@ -266,7 +266,7 @@ section), not memory.
 - **Escape hatches beyond internal SRAM.** The linker reserves a ~64 KB DCache
   region that can become a 3rd heap region (esp-alloc supports up to 3). And R8
   modules have octal **PSRAM** (2–8 MB) usable via `psram_allocator!` — slower,
-  and with the Xtensa "no atomics in PSRAM" caveat (see CLAUDE.md). Neither is
+  and with the Xtensa "no atomics in PSRAM" caveat (see AGENTS.md). Neither is
   wired up by default; reach for them only when internal SRAM genuinely runs out.
 
 ## Worked numbers (ESP32-S3 DevKit, this repo)
