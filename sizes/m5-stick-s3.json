@@ -1,9 +1,12 @@
 {
 	"beet": "10bb2726f",
-	"beet_esp": "3e751b5",
+	"beet_esp": "ff0b5ac",
 	"toolchain": "nightly-2026-07-02",
 	"bytes": 4486032,
-	"image": null,
+	"image": {
+		"bytes": 7958832,
+		"stand_in": 4486032
+	},
 	"modules": {
 		"(no symbol)": 586038,
 		"___rust": 26,
